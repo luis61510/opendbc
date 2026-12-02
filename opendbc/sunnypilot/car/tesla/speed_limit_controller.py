@@ -11,13 +11,6 @@ FEEDBACK_TIMEOUT_NS = 1_200_000_000
 FEEDBACK_RETRY_COOLDOWN_NS = 2_000_000_000
 MAX_FEEDBACK_RETRIES = 2
 TARGET_STABLE_NS = 500_000_000
-
-# A single 0x3C2 report carries a signed detent count. Five detents close a
-# large gap in one frame, a smaller one is topped up one detent per frame so the
-# set speed never lands on an intermediate multiple of five first.
-LARGE_STEP_TICKS = 5
-SMALL_STEP_TICKS = 1
-
 KPH_TO_MS = 1.0 / 3.6
 MPH_TO_MS = 0.44704
 
@@ -25,8 +18,8 @@ MPH_TO_MS = 0.44704
 def create_speed_wheel_frame(template: bytes, tick: int) -> bytes:
   if len(template) != 8 or (template[0] & 0x03) != 1 or (template[3] & 0x3F) != 0:
     raise ValueError("Tesla speed-wheel template must be an idle 0x3C2 mux-1 frame")
-  if tick not in (-LARGE_STEP_TICKS, -SMALL_STEP_TICKS, SMALL_STEP_TICKS, LARGE_STEP_TICKS):
-    raise ValueError("Tesla speed-wheel tick must be a signed 1 or 5 detents")
+  if tick not in (-1, 1):
+    raise ValueError("Tesla speed-wheel tick must be -1 or +1")
 
   data = bytearray(template)
   data[3] = (data[3] & 0xC0) | (tick & 0x3F)
@@ -219,11 +212,7 @@ class TeslaSpeedLimitController:
       return []
 
     direction = 1 if self.remaining_steps > 0 else -1
-    # Close a gap of at least five display units in one frame; keep the last
-    # 1..4 units as single detents so the set speed walks up to the target
-    # instead of snapping to a multiple of five.
-    step = LARGE_STEP_TICKS if abs(self.remaining_steps) >= LARGE_STEP_TICKS else SMALL_STEP_TICKS
-    data = create_speed_wheel_frame(template, direction * step)
+    data = create_speed_wheel_frame(template, direction)
     self.last_tx_nanos = now_nanos
     self.pending_since_nanos = now_nanos
     self.pending_direction = direction
