@@ -37,6 +37,11 @@ def fake_control(enabled=True, cancel=False):
 def test_speed_wheel_frame_changes_only_signed_right_tick():
   assert create_speed_wheel_frame(IDLE_TEMPLATE, 1) == bytes.fromhex("2955000100000080")
   assert create_speed_wheel_frame(IDLE_TEMPLATE, -1) == bytes.fromhex("2955003f00000080")
+  assert create_speed_wheel_frame(IDLE_TEMPLATE, 5) == bytes.fromhex("2955000500000080")
+  assert create_speed_wheel_frame(IDLE_TEMPLATE, -5) == bytes.fromhex("2955003b00000080")
+  for tick in (-6, -4, -2, 0, 2, 4, 6):
+    with pytest.raises(ValueError):
+      create_speed_wheel_frame(IDLE_TEMPLATE, tick)
 
 
 def test_controller_sends_one_tick_then_waits_for_speed_feedback():
@@ -48,7 +53,7 @@ def test_controller_sends_one_tick_then_waits_for_speed_feedback():
   assert len(sends) == 1
   assert sends[0].address == 0x3C2
   assert sends[0].src == 1
-  assert sends[0].dat == bytes.fromhex("2955000100000080")
+  assert sends[0].dat == bytes.fromhex("2955000500000080")
   assert controller.remaining_steps == 18
   assert controller.update(fake_control(), state, 1_900_000_000) == []
 
@@ -73,7 +78,7 @@ def test_first_target_waits_and_ignores_intermediate_max_change():
   assert not controller.manual_override_active
   sends = controller.update(fake_control(), state, 1_700_000_000)
   assert len(sends) == 1
-  assert sends[0].dat == bytes.fromhex("2955003f00000080")
+  assert sends[0].dat == bytes.fromhex("2955003b00000080")
 
 
 def test_first_transient_110_target_never_ticks_before_settling_at_100():
