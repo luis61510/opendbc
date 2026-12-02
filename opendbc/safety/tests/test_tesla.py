@@ -221,7 +221,14 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.assertTrue(self._rx(self._speed_wheel_msg(0)))
     self.assertFalse(self._tx(self._speed_wheel_msg(1)))
     self.safety.set_controls_allowed(True)
-    self.assertTrue(self._tx(self._speed_wheel_msg(1)))
+    # A single report may request one or five detents in either direction; the
+    # rate limit keeps consecutive requests at least 250 ms apart.
+    for index, ticks in enumerate((1, 5, 0x3F, 0x3B), start=1):
+      self.safety.set_timer(index * 300_000)
+      self.assertTrue(self._tx(self._speed_wheel_msg(ticks)))
+    for index, ticks in enumerate((0, 2, 3, 4, 6, 7, 0x3A, 0x3C), start=6):
+      self.safety.set_timer(index * 300_000)
+      self.assertFalse(self._tx(self._speed_wheel_msg(ticks)))
 
   def _accel_msg(self, accel: float):
     # For common.LongitudinalAccelSafetyTest
