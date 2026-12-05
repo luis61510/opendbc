@@ -37,6 +37,8 @@ def fake_control(enabled=True, cancel=False):
 def test_speed_wheel_frame_changes_only_signed_right_tick():
   assert create_speed_wheel_frame(IDLE_TEMPLATE, 1) == bytes.fromhex("2955000100000080")
   assert create_speed_wheel_frame(IDLE_TEMPLATE, -1) == bytes.fromhex("2955003f00000080")
+  assert create_speed_wheel_frame(IDLE_TEMPLATE, 5) == bytes.fromhex("2955000500000080")
+  assert create_speed_wheel_frame(IDLE_TEMPLATE, -5) == bytes.fromhex("2955003b00000080")
 
 
 def test_controller_sends_one_tick_then_waits_for_speed_feedback():
@@ -48,7 +50,7 @@ def test_controller_sends_one_tick_then_waits_for_speed_feedback():
   assert len(sends) == 1
   assert sends[0].address == 0x3C2
   assert sends[0].src == 1
-  assert sends[0].dat == bytes.fromhex("2955000100000080")
+  assert sends[0].dat == bytes.fromhex("2955000500000080")
   assert controller.remaining_steps == 18
   assert controller.update(fake_control(), state, 1_900_000_000) == []
 
@@ -73,7 +75,7 @@ def test_first_target_waits_and_ignores_intermediate_max_change():
   assert not controller.manual_override_active
   sends = controller.update(fake_control(), state, 1_700_000_000)
   assert len(sends) == 1
-  assert sends[0].dat == bytes.fromhex("2955003f00000080")
+  assert sends[0].dat == bytes.fromhex("2955003b00000080")
 
 
 def test_first_transient_110_target_never_ticks_before_settling_at_100():
@@ -431,3 +433,49 @@ def test_controller_rejects_stale_template_or_invalid_limit():
   state.tesla_speed_button_template_nanos = 1_500_000_000
   state.tesla_speed_limit_target_valid = False
   assert controller.update(fake_control(), state, 1_600_000_000) == []
+
+
+
+def test_controller_uses_five_step_then_single_steps_from_instrument_feedback():
+  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
+  state = fake_state(current_speed=82.0 / 3.6, target_speed=90.0 / 3.6, template_time=1_000_000_000)
+  control = fake_control()
+
+  assert controller.update(control, state, 1_000_000_000) == []
+  assert len(controller.update(control, state, 1_500_000_000)) == 1
+  assert controller.remaining_steps == 8
+  assert controller.update(control, state, 2_000_000_000) == []
+
+  # No next press until the instrument confirms the five-unit step.
+  state.out.cruiseState.speedCluster = 87.0 / 3.6
+  state.tesla_speed_button_template_nanos = 2_000_000_000
+  assert len(controller.update(control, state, 2_000_000_000)) == 1
+  assert controller.remaining_steps == 3
+  assert controller.update(control, state, 2_500_000_000) == []
+
+  state.out.cruiseState.speedCluster = 88.0 / 3.6
+  state.tesla_speed_button_template_nanos = 2_500_000_000
+  assert len(controller.update(control, state, 2_500_000_000)) == 1
+  assert controller.remaining_steps == 2
+
+  state.out.cruiseState.speedCluster = 89.0 / 3.6
+  state.tesla_speed_button_template_nanos = 3_000_000_000
+  assert len(controller.update(control, state, 3_000_000_000)) == 1
+  assert controller.remaining_steps == 1
+
+  state.out.cruiseState.speedCluster = 90.0 / 3.6
+  assert controller.update(control, state, 3_500_000_000) == []
+  assert controller.remaining_steps == 0
+
+
+def test_controller_does_not_accept_opposite_direction_as_step_feedback():
+  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
+  state = fake_state(current_speed=82.0 / 3.6, target_speed=90.0 / 3.6, template_time=1_000_000_000)
+  control = fake_control()
+  controller.update(control, state, 1_000_000_000)
+  assert len(controller.update(control, state, 1_500_000_000)) == 1
+
+  state.out.cruiseState.speedCluster = 81.0 / 3.6
+  state.tesla_speed_button_template_nanos = 2_000_000_000
+  assert controller.update(control, state, 2_000_000_000) == []
+  assert controller.pending_direction == 1
