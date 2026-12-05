@@ -479,3 +479,17 @@ def test_controller_does_not_accept_opposite_direction_as_step_feedback():
   state.tesla_speed_button_template_nanos = 2_000_000_000
   assert controller.update(control, state, 2_000_000_000) == []
   assert controller.pending_direction == 1
+
+
+def test_controller_uses_five_mph_step_when_display_units_are_mph():
+  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
+  mph = 0.44704
+  state = fake_state(current_speed=60.0 * mph, target_speed=68.0 * mph,
+                     template_time=1_000_000_000, speed_units="MPH")
+  control = fake_control()
+
+  assert controller.update(control, state, 1_000_000_000) == []
+  sends = controller.update(control, state, 1_500_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == bytes.fromhex("2955000500000080")
+  assert controller.remaining_steps == 8
