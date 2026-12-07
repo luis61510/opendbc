@@ -62,6 +62,39 @@ def test_controller_sends_one_tick_then_waits_for_speed_feedback():
   assert controller.update(fake_control(), state, 2_400_000_000) == []
 
 
+def test_large_gap_uses_five_then_single_unit_steps_until_target():
+  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
+  state = fake_state(current_speed=82.0 / 3.6, target_speed=90.0 / 3.6, template_time=1_500_000_000)
+
+  assert controller.update(fake_control(), state, 1_000_000_000) == []
+  sends = controller.update(fake_control(), state, 1_500_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == bytes.fromhex("2955000500000080")
+
+  # Every next detent waits for the instrument cluster to report the new MAX.
+  state.out.cruiseState.speedCluster = 87.0 / 3.6
+  state.tesla_speed_button_template_nanos = 2_000_000_000
+  sends = controller.update(fake_control(), state, 2_000_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == bytes.fromhex("2955000100000080")
+
+  state.out.cruiseState.speedCluster = 88.0 / 3.6
+  state.tesla_speed_button_template_nanos = 2_500_000_000
+  sends = controller.update(fake_control(), state, 2_500_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == bytes.fromhex("2955000100000080")
+
+  state.out.cruiseState.speedCluster = 89.0 / 3.6
+  state.tesla_speed_button_template_nanos = 3_000_000_000
+  sends = controller.update(fake_control(), state, 3_000_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == bytes.fromhex("2955000100000080")
+
+  state.out.cruiseState.speedCluster = 90.0 / 3.6
+  state.tesla_speed_button_template_nanos = 3_500_000_000
+  assert controller.update(fake_control(), state, 3_500_000_000) == []
+
+
 def test_first_target_waits_and_ignores_intermediate_max_change():
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
   state = fake_state(current_speed=110.0 / 3.6, target_speed=110.0 / 3.6, template_time=2_000_000_000)
