@@ -18,8 +18,8 @@ MPH_TO_MS = 0.44704
 def create_speed_wheel_frame(template: bytes, tick: int) -> bytes:
   if len(template) != 8 or (template[0] & 0x03) != 1 or (template[3] & 0x3F) != 0:
     raise ValueError("Tesla speed-wheel template must be an idle 0x3C2 mux-1 frame")
-  if tick not in (-1, 1):
-    raise ValueError("Tesla speed-wheel tick must be -1 or +1")
+  if tick not in (-5, -1, 1, 5):
+    raise ValueError("Tesla speed-wheel tick must be -5, -1, +1 or +5")
 
   data = bytearray(template)
   data[3] = (data[3] & 0xC0) | (tick & 0x3F)
@@ -178,9 +178,12 @@ class TeslaSpeedLimitController:
 
     if self.pending_direction:
       feedback_delta = current_display - self.pending_speed_display
-      feedback_received = feedback_delta != 0
+      # Only accept feedback in the direction requested. An unexpected reverse
+      # change is treated as a failed step and pauses the controller.
+      feedback_received = feedback_delta * self.pending_direction > 0
+      feedback_unexpected = feedback_delta != 0 and not feedback_received
       feedback_timed_out = now_nanos - self.pending_since_nanos >= FEEDBACK_TIMEOUT_NS
-      if not feedback_received and not feedback_timed_out:
+      if not feedback_received and not feedback_unexpected and not feedback_timed_out:
         return []
       self._reset_pending()
       if not feedback_received:
@@ -212,7 +215,10 @@ class TeslaSpeedLimitController:
       return []
 
     direction = 1 if self.remaining_steps > 0 else -1
-    data = create_speed_wheel_frame(template, direction)
+    # Use a single five-unit wheel detent for larger gaps, then close the
+    # remaining 1-4 display units with individual one-unit detents.
+    tick = direction * (5 if abs(self.remaining_steps) >= 5 else 1)
+    data = create_speed_wheel_frame(template, tick)
     self.last_tx_nanos = now_nanos
     self.pending_since_nanos = now_nanos
     self.pending_direction = direction
