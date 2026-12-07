@@ -446,7 +446,8 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
   // Right scroll wheel: one signed tick cloned from a fresh vehicle RX frame.
   if (msg->addr == 0x3C2U) {
     const uint8_t right_scroll_ticks = msg->data[3] & 0x3FU;
-    const bool tick_allowed = (right_scroll_ticks == 1U) || (right_scroll_ticks == 0x3FU);
+    const bool tick_allowed = (right_scroll_ticks == 1U) || (right_scroll_ticks == 0x3FU) ||
+                              (right_scroll_ticks == 5U) || (right_scroll_ticks == 0x3BU);
     bool template_matches = (msg->data[3] & 0xC0U) == (tesla_speed_button_rx_template[3] & 0xC0U);
     for (uint8_t i = 0U; i < 8U; i++) {
       if (i != 3U) {
