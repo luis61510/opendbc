@@ -216,12 +216,14 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     for address, length in ((0x200, 8), (0x202, 5)):
       self.assertFalse(self._tx(libsafety_py.make_CANPacket(address, CANBUS.vehicle, b"\x00" * length)))
 
-  def test_auto_speed_limit_requires_controls_allowed(self):
-    self._enable_auto_speed_limit()
-    self.assertTrue(self._rx(self._speed_wheel_msg(0)))
-    self.assertFalse(self._tx(self._speed_wheel_msg(1)))
-    self.safety.set_controls_allowed(True)
-    self.assertTrue(self._tx(self._speed_wheel_msg(1)))
+  def test_auto_speed_limit_requires_controls_allowed_and_allows_bounded_steps(self):
+    for tick in (1, 0x3F, 5, 0x3B):
+      with self.subTest(tick=tick):
+        self._enable_auto_speed_limit()
+        self.assertTrue(self._rx(self._speed_wheel_msg(0)))
+        self.assertFalse(self._tx(self._speed_wheel_msg(tick)))
+        self.safety.set_controls_allowed(True)
+        self.assertTrue(self._tx(self._speed_wheel_msg(tick)))
 
   def _accel_msg(self, accel: float):
     # For common.LongitudinalAccelSafetyTest
