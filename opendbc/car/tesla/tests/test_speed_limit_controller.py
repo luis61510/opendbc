@@ -155,18 +155,64 @@ def test_controller_never_sends_speed_ticks_while_autopilot_is_active():
   assert controller.last_tx_nanos == 0
 
 
-def test_controller_does_not_retry_forever_without_feedback():
+def test_controller_does_not_bypass_cooldown_when_speed_changes_after_timeout():
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
   state = fake_state(template_time=2_500_000_000)
 
   assert controller.update(fake_control(), state, 1_050_000_000) == []
   assert len(controller.update(fake_control(), state, 1_550_000_000)) == 1
   assert controller.update(fake_control(), state, 2_800_000_000) == []
-  assert controller.update(fake_control(), state, 3_000_000_000) == []
 
+  # Delayed partial feedback during cooldown must not trigger an early retry.
   state.out.cruiseState.speedCluster += 1.0 / 3.6
   state.tesla_speed_button_template_nanos = 3_000_000_000
-  assert len(controller.update(fake_control(), state, 3_100_000_000)) == 1
+  assert controller.update(fake_control(), state, 3_100_000_000) == []
+  assert controller.feedback_retry_count == 0
+
+  # Retry is allowed only after the full 2-second cooldown.
+  state.tesla_speed_button_template_nanos = 4_800_000_000
+  assert len(controller.update(fake_control(), state, 4_800_000_000)) == 1
+  assert controller.feedback_retry_count == 1
+
+
+def test_partial_feedback_cannot_reset_retry_budget_or_bypass_retry_cap():
+  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
+  state = fake_state(template_time=2_500_000_000)
+
+  assert controller.update(fake_control(), state, 1_050_000_000) == []
+  assert len(controller.update(fake_control(), state, 1_550_000_000)) == 1
+  assert controller.update(fake_control(), state, 2_800_000_000) == []
+
+  # First partial response arrives during cooldown.
+  state.out.cruiseState.speedCluster += 1.0 / 3.6
+  state.tesla_speed_button_template_nanos = 3_000_000_000
+  assert controller.update(fake_control(), state, 3_100_000_000) == []
+  assert controller.feedback_retry_count == 0
+
+  # First retry after cooldown.
+  state.tesla_speed_button_template_nanos = 4_800_000_000
+  assert len(controller.update(fake_control(), state, 4_800_000_000)) == 1
+  assert controller.feedback_retry_count == 1
+
+  # Second timeout and another partial movement cannot reset the budget.
+  assert controller.update(fake_control(), state, 6_000_000_000) == []
+  state.out.cruiseState.speedCluster += 1.0 / 3.6
+  state.tesla_speed_button_template_nanos = 6_100_000_000
+  assert controller.update(fake_control(), state, 6_100_000_000) == []
+  assert controller.feedback_retry_count == 1
+
+  # Second (and final) retry after cooldown.
+  state.tesla_speed_button_template_nanos = 8_000_000_000
+  assert len(controller.update(fake_control(), state, 8_000_000_000)) == 1
+  assert controller.feedback_retry_count == 2
+
+  # After its timeout and cooldown, no third retry is allowed even if
+  # current display speed changes again.
+  assert controller.update(fake_control(), state, 9_200_000_000) == []
+  state.out.cruiseState.speedCluster += 1.0 / 3.6
+  state.tesla_speed_button_template_nanos = 11_200_000_000
+  assert controller.update(fake_control(), state, 11_200_000_000) == []
+  assert controller.feedback_retry_count == 2
 
 
 def test_controller_retries_after_bounded_cooldown_without_feedback():
