@@ -209,8 +209,10 @@ class CarState(CarStateBase, CarStateExt):
     # all OEM-reserved bits and the original mux value are preserved.
     if Bus.adas in can_parsers:
       speed_button_state = can_parsers[Bus.adas].message_states.get(0x3C2)
-      if speed_button_state is not None and speed_button_state.last_dat:
-        self.update_speed_button_template(speed_button_state.last_dat, time.monotonic_ns())
+      if speed_button_state is not None and speed_button_state.update_count > self._tesla_speed_button_last_update_count:
+        self._tesla_speed_button_last_update_count = speed_button_state.update_count
+        if speed_button_state.last_dat:
+          self.update_speed_button_template(speed_button_state.last_dat, time.monotonic_ns())
 
     CarStateExt.update(self, ret, ret_sp, can_parsers)
     # An AP hybrid session deliberately leaves Tesla AP active while SP may own
