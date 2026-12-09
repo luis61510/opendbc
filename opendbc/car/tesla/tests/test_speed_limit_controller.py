@@ -500,8 +500,8 @@ def test_controller_does_not_accept_opposite_direction_as_step_feedback():
 
 
 
-@pytest.mark.parametrize(("delta", "expected_tick"), ((6, 5), (5, 1), (-6, -5), (-5, -1)))
-def test_controller_uses_five_tick_only_when_remaining_gap_exceeds_five(delta, expected_tick):
+@pytest.mark.parametrize(("delta", "expected_tick"), ((6, 5), (5, 5), (4, 1), (-4, -1), (-5, -5), (-6, -5)))
+def test_controller_uses_five_tick_when_remaining_gap_is_at_least_five(delta, expected_tick):
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
   state = fake_state(
     current_speed=80.0 / 3.6,
