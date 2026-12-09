@@ -42,9 +42,14 @@ def test_vehicle_bus_parser_subscribes_to_speed_wheel_frame_without_alive_gate()
     SimpleNamespace(carFingerprint=CAR.TESLA_MODEL_Y),
     SimpleNamespace(flags=TeslaFlagsSP.HAS_VEHICLE_BUS),
   )
-  state = parsers[Bus.adas].message_states[0x3C2]
+  parser = parsers[Bus.adas]
+  state = parser.message_states[0x3C2]
   assert state.name == "VCLEFT_switchStatus"
   assert state.ignore_alive
+
+  idle_frame = bytes.fromhex("2955000000000080")
+  parser.update([(1_000_000_000, [(0x3C2, idle_frame, 1)])])
+  assert state.last_dat == idle_frame
 
 
 def test_speed_wheel_frame_changes_only_signed_right_tick():
