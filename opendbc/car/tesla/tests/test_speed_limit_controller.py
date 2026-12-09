@@ -2,6 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from opendbc.car import Bus
+from opendbc.car.tesla.values import CAR
+
 from opendbc.sunnypilot.car.tesla.speed_limit_controller import TeslaSpeedLimitController, create_speed_wheel_frame
 from opendbc.sunnypilot.car.tesla.carstate_ext import CarStateExt
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
@@ -32,6 +35,16 @@ def fake_state(current_speed=20.0, target_speed=25.0, template_time=1_000_000_00
 
 def fake_control(enabled=True, cancel=False):
   return SimpleNamespace(enabled=enabled, cruiseControl=SimpleNamespace(cancel=cancel))
+
+
+def test_vehicle_bus_parser_subscribes_to_speed_wheel_frame_without_alive_gate():
+  parsers = CarStateExt.get_parser(
+    SimpleNamespace(carFingerprint=CAR.TESLA_MODEL_Y),
+    SimpleNamespace(flags=TeslaFlagsSP.HAS_VEHICLE_BUS),
+  )
+  state = parsers[Bus.adas].message_states[0x3C2]
+  assert state.name == "VCLEFT_switchStatus"
+  assert state.ignore_alive
 
 
 def test_speed_wheel_frame_changes_only_signed_right_tick():
