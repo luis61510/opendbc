@@ -43,6 +43,7 @@ class MessageState:
   counter: int = 0
   counter_fail: int = 0
   last_dat: bytes = b""
+  update_count: int = 0
   first_seen_nanos: int = 0
   last_warning_log_nanos: int = 0
 
@@ -83,6 +84,7 @@ class MessageState:
     # Preserve the latest checksum/counter-valid raw frame for controls that
     # must replay an OEM button template without reconstructing reserved bits.
     self.last_dat = bytes(dat)
+    self.update_count += 1
 
     if not self.vals:
       self.vals = [0.0] * len(self.signals)
