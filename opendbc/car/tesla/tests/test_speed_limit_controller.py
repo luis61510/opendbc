@@ -497,3 +497,20 @@ def test_controller_does_not_accept_opposite_direction_as_step_feedback():
   state.tesla_speed_button_template_nanos = 2_000_000_000
   assert controller.update(control, state, 2_000_000_000) == []
   assert controller.pending_direction == 1
+
+
+
+@pytest.mark.parametrize(("delta", "expected_tick"), ((6, 5), (5, 1), (-6, -5), (-5, -1)))
+def test_controller_uses_five_tick_only_when_remaining_gap_exceeds_five(delta, expected_tick):
+  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
+  state = fake_state(
+    current_speed=80.0 / 3.6,
+    target_speed=(80.0 + delta) / 3.6,
+    template_time=1_500_000_000,
+  )
+  control = fake_control()
+
+  assert controller.update(control, state, 1_000_000_000) == []
+  sends = controller.update(control, state, 1_500_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, expected_tick)
