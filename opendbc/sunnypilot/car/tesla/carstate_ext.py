@@ -364,17 +364,11 @@ class CarStateExt:
       self._ap_hybrid_status_counter_last = int(status_counter)
     self._update_ap_exit_recovery(ret, autopilot_state, status_sample_updated, speed_kph)
 
-    lateral_blocked = (self._ap_hybrid_enabled and not self.tesla_ap_hybrid_active and
-                       self._is_ap_active_state(autopilot_state) and ret.cruiseState.enabled and
-                       not ret.accFaulted and not lateral_control_ready)
-    if lateral_blocked and not self._ap_hybrid_lateral_rejected:
-      self._log_dynamic_state("ap_hybrid_entry_blocked_lateral", ret, speed_kph,
-                              autopilot_state=autopilot_state)
-    self._ap_hybrid_lateral_rejected = lateral_blocked
-
+    # Full stock-AP takeover: once Tesla reports an active AP session and
+    # cruise is enabled, the OEM owns both axes. Do not gate this on OP lateral
+    # readiness; that would leave OP transmitting steering while AP is active.
     requested = (self._ap_hybrid_enabled and self._is_ap_active_state(autopilot_state) and
-                 ret.cruiseState.enabled and not ret.accFaulted and
-                 (self.tesla_ap_hybrid_active or lateral_control_ready))
+                 ret.cruiseState.enabled and not ret.accFaulted)
     if requested:
       self._ap_hybrid_exit_samples = 0
       self._ap_lane_change_hold_logged = False
@@ -383,18 +377,12 @@ class CarStateExt:
         self._ap_hybrid_exit_recovery_samples = 0
         self._ap_hybrid_restore_source = self._get_longitudinal_source()
         self.tesla_ap_hybrid_active = True
-        # AP is already the active OEM owner when this edge is observed. Above
-        # the configured dynamic threshold preserve that ownership instead of
-        # forcing a needless AP -> SP -> AP round trip that can remain stuck on
-        # SP behind the later handoff validation gates. Below the threshold SP
-        # takes both axes as intended.
-        initial_source = (TeslaLongitudinalSource.sp if self._ap_dynamic_long_enabled and speed_kph < self._dyn_high
-                          else TeslaLongitudinalSource.apHybridStock)
-        self._set_longitudinal_source(initial_source)
+        # Tesla AP is the selected owner in this mode, regardless of speed or
+        # the legacy dynamic-AP setting. The two handoff markers make Panda
+        # forward OEM steering and DAS_control while suppressing OP TX.
+        self._set_longitudinal_source(TeslaLongitudinalSource.apHybridStock)
         self._ap_driver_lateral_takeover = False
-        self.tesla_stock_lateral_active = (self._ap_dynamic_long_enabled and
-                                            initial_source == TeslaLongitudinalSource.apHybridStock and
-                                            not self._ap_lateral_override_active(ret))
+        self.tesla_stock_lateral_active = True
         self._ap_dynamic_to_stock_frames = 0
         self._ap_dynamic_to_sp_frames = 0
         self._ap_dynamic_cooldown_frames = 0
@@ -406,8 +394,11 @@ class CarStateExt:
         self._log_dynamic_state("ap_hybrid_enter", ret, speed_kph,
                                 restore_source=str(self._ap_hybrid_restore_source), autopilot_state=int(autopilot_state))
       else:
-        self._update_ap_dynamic_longitudinal(ret, speed_kph, autopilot_state)
-        self._update_ap_dynamic_lateral(ret, speed_kph, autopilot_state)
+        # Keep both OEM axes selected for the entire AP session. In particular,
+        # do not let speed hysteresis, blinkers, or OP lane-change context switch
+        # either axis back to OP while Tesla AP remains active.
+        self._set_longitudinal_source(TeslaLongitudinalSource.apHybridStock)
+        self.tesla_stock_lateral_active = True
       return True
 
     if self.tesla_ap_hybrid_active and autopilot_state in (0, 1, 2) and self._ap_lane_change_hold_active(ret):
