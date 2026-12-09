@@ -798,6 +798,10 @@ class CarStateExt:
     messages = {}
 
     if CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
-      messages[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], [], CANBUS.vehicle)
+      # 0x3C2 (VCLEFT_switchStatus) carries the Tesla steering-wheel scroll
+      # ticks used as the OEM template for automatic set-speed adjustment.
+      # It is event-driven, so ignore_alive keeps it out of CAN validity
+      # gating; the speed controller separately enforces template freshness.
+      messages[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], [(0x3C2, float("nan"))], CANBUS.vehicle)
 
     return messages
