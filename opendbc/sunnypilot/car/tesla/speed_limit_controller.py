@@ -34,7 +34,6 @@ class TeslaSpeedLimitController:
     self.pending_direction = 0
     self.pending_step = 0
     self.pending_speed_display = 0
-    self.pending_step = 0
     self.planned_target_display = 0
     self.current_display = 0
     self.target_display = 0
@@ -55,6 +54,7 @@ class TeslaSpeedLimitController:
   def _reset_pending(self) -> None:
     self.pending_since_nanos = 0
     self.pending_direction = 0
+    self.pending_step = 0
 
   def _clear_manual_override(self, reason: str) -> None:
     if self.manual_override_active:
@@ -142,8 +142,6 @@ class TeslaSpeedLimitController:
     target_display = self._to_display_speed(target_speed, speed_units)
     self.current_display = current_display
     self.target_display = target_display
-    signature = (target_display, current_display)
-
     target_changed = target_display != self.planned_target_display
     if target_changed:
       # A target update must not abandon an already transmitted wheel step.
@@ -190,19 +188,22 @@ class TeslaSpeedLimitController:
         return []
       self._reset_pending()
       if not feedback_received:
-        self.feedback_blocked_signature = signature
+        # A timed-out command may still produce delayed/partial feedback.
+        # Block all retries until the full cooldown expires, regardless of
+        # changes in the displayed set speed.
+        self.feedback_blocked_signature = True
         self.feedback_retry_after_nanos = now_nanos + FEEDBACK_RETRY_COOLDOWN_NS
         return []
       self.feedback_retry_after_nanos = 0
       self.feedback_retry_count = 0
 
-    if self.feedback_blocked_signature is not None:
-      if signature == self.feedback_blocked_signature:
-        if now_nanos < self.feedback_retry_after_nanos or self.feedback_retry_count >= MAX_FEEDBACK_RETRIES:
-          return []
-        self.feedback_retry_count += 1
-      else:
-        self.feedback_retry_count = 0
+    if self.feedback_blocked_signature:
+      # Retry budget belongs to this target adjustment cycle, not to a
+      # (target, current-speed) signature. Partial/delayed feedback must not
+      # bypass the cooldown or reset the bounded retry count.
+      if now_nanos < self.feedback_retry_after_nanos or self.feedback_retry_count >= MAX_FEEDBACK_RETRIES:
+        return []
+      self.feedback_retry_count += 1
       self.feedback_blocked_signature = None
       self.feedback_retry_after_nanos = 0
 
