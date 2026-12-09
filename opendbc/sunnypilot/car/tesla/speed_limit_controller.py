@@ -144,8 +144,7 @@ class TeslaSpeedLimitController:
 
     target_changed = target_display != self.planned_target_display
     if target_changed:
-      # A target update must not abandon an already transmitted wheel step.
-      # Wait for its instrument feedback (or timeout) before planning another.
+      self._reset_pending()
       self.feedback_blocked_signature = None
       self.feedback_retry_after_nanos = 0
       self.feedback_retry_count = 0
@@ -179,9 +178,7 @@ class TeslaSpeedLimitController:
 
     if self.pending_direction:
       feedback_delta = current_display - self.pending_speed_display
-      # Only accept instrument feedback in the direction of the command. An
-      # unrelated/opposite change must not authorize another synthetic press.
-      feedback_received = feedback_delta * self.pending_direction > 0
+      feedback_received = feedback_delta != 0
       feedback_timed_out = now_nanos - self.pending_since_nanos >= FEEDBACK_TIMEOUT_NS
       if not feedback_received and not feedback_timed_out:
         return []
