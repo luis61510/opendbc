@@ -215,9 +215,8 @@ class TeslaSpeedLimitController:
       return []
 
     direction = 1 if self.remaining_steps > 0 else -1
-    # Use a five-unit wheel tick only when the remaining gap is strictly greater than 5.
-    # At exactly 5, keep the original single-unit tick behavior.
-    step = 5 if abs(self.remaining_steps) > 5 else 1
+    # Use a five-unit wheel tick when the remaining gap is at least 5.
+    step = 5 if abs(self.remaining_steps) >= 5 else 1
     data = create_speed_wheel_frame(template, direction * step)
     self.last_tx_nanos = now_nanos
     self.pending_since_nanos = now_nanos
