@@ -32,7 +32,9 @@ class TeslaSpeedLimitController:
     self.last_tx_nanos = 0
     self.pending_since_nanos = 0
     self.pending_direction = 0
+    self.pending_step = 0
     self.pending_speed_display = 0
+    self.pending_step = 0
     self.planned_target_display = 0
     self.current_display = 0
     self.target_display = 0
@@ -179,9 +181,10 @@ class TeslaSpeedLimitController:
 
     if self.pending_direction:
       feedback_delta = current_display - self.pending_speed_display
-      # Only accept instrument feedback in the direction of the command. An
-      # unrelated/opposite change must not authorize another synthetic press.
-      feedback_received = feedback_delta * self.pending_direction > 0
+      # A +5/-5 wheel command is confirmed only when the displayed set speed
+      # moves by the full requested amount. A partial movement is not a
+      # completed step and must not release the pending command early.
+      feedback_received = feedback_delta * self.pending_direction >= self.pending_step
       feedback_timed_out = now_nanos - self.pending_since_nanos >= FEEDBACK_TIMEOUT_NS
       if not feedback_received and not feedback_timed_out:
         return []
@@ -222,4 +225,5 @@ class TeslaSpeedLimitController:
     self.pending_since_nanos = now_nanos
     self.pending_direction = direction
     self.pending_speed_display = current_display
+    self.pending_step = step
     return [CanData(SWITCH_STATUS_ADDRESS, data, VEHICLE_BUS)]
