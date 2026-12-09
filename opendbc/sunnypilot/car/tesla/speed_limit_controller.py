@@ -32,13 +32,12 @@ class TeslaSpeedLimitController:
     self.last_tx_nanos = 0
     self.pending_since_nanos = 0
     self.pending_direction = 0
-    self.pending_step = 0
     self.pending_speed_display = 0
     self.planned_target_display = 0
     self.current_display = 0
     self.target_display = 0
     self.remaining_steps = 0
-    self.feedback_retry_blocked = False
+    self.feedback_blocked_signature = None
     self.feedback_retry_after_nanos = 0
     self.feedback_retry_count = 0
     self.manual_adjustment_counter_seen = None
@@ -54,7 +53,6 @@ class TeslaSpeedLimitController:
   def _reset_pending(self) -> None:
     self.pending_since_nanos = 0
     self.pending_direction = 0
-    self.pending_step = 0
 
   def _clear_manual_override(self, reason: str) -> None:
     if self.manual_override_active:
@@ -65,7 +63,7 @@ class TeslaSpeedLimitController:
     # Target loss, braking and AP gating must not clear driver override.
     self._reset_pending()
     self.remaining_steps = 0
-    self.feedback_retry_blocked = None
+    self.feedback_blocked_signature = None
     self.feedback_retry_after_nanos = 0
     self.feedback_retry_count = 0
     self.last_current_display = None
@@ -142,11 +140,13 @@ class TeslaSpeedLimitController:
     target_display = self._to_display_speed(target_speed, speed_units)
     self.current_display = current_display
     self.target_display = target_display
+    signature = (target_display, current_display)
+
     target_changed = target_display != self.planned_target_display
     if target_changed:
       # A target update must not abandon an already transmitted wheel step.
       # Wait for its instrument feedback (or timeout) before planning another.
-      self.feedback_retry_blocked = False
+      self.feedback_blocked_signature = None
       self.feedback_retry_after_nanos = 0
       self.feedback_retry_count = 0
       self.planned_target_display = target_display
@@ -158,7 +158,7 @@ class TeslaSpeedLimitController:
 
     resume_feedback_guard_active = now_nanos < self.manual_resume_feedback_guard_until_nanos
     external_speed_change = (self.last_current_display is not None and current_display != self.last_current_display and
-                             not self.pending_direction and self.feedback_retry_blocked is None and
+                             not self.pending_direction and self.feedback_blocked_signature is None and
                              not self.target_stabilizing and not resume_feedback_guard_active and
                              not target_changed and not manual_changed and not resume_changed)
     self.last_current_display = current_display
@@ -179,32 +179,28 @@ class TeslaSpeedLimitController:
 
     if self.pending_direction:
       feedback_delta = current_display - self.pending_speed_display
-      # A +5/-5 wheel command is confirmed only when the displayed set speed
-      # moves by the full requested amount. A partial movement is not a
-      # completed step and must not release the pending command early.
-      feedback_received = feedback_delta * self.pending_direction >= self.pending_step
+      # Only accept instrument feedback in the direction of the command. An
+      # unrelated/opposite change must not authorize another synthetic press.
+      feedback_received = feedback_delta * self.pending_direction > 0
       feedback_timed_out = now_nanos - self.pending_since_nanos >= FEEDBACK_TIMEOUT_NS
       if not feedback_received and not feedback_timed_out:
         return []
       self._reset_pending()
       if not feedback_received:
-        # A timed-out command may still produce delayed/partial feedback.
-        # Block all retries until the full cooldown expires, regardless of
-        # changes in the displayed set speed.
-        self.feedback_retry_blocked = True
+        self.feedback_blocked_signature = signature
         self.feedback_retry_after_nanos = now_nanos + FEEDBACK_RETRY_COOLDOWN_NS
         return []
       self.feedback_retry_after_nanos = 0
       self.feedback_retry_count = 0
 
-    if self.feedback_retry_blocked:
-      # Retry budget belongs to this target adjustment cycle, not to a
-      # (target, current-speed) signature. Partial/delayed feedback must not
-      # bypass the cooldown or reset the bounded retry count.
-      if now_nanos < self.feedback_retry_after_nanos or self.feedback_retry_count >= MAX_FEEDBACK_RETRIES:
-        return []
-      self.feedback_retry_count += 1
-      self.feedback_retry_blocked = False
+    if self.feedback_blocked_signature is not None:
+      if signature == self.feedback_blocked_signature:
+        if now_nanos < self.feedback_retry_after_nanos or self.feedback_retry_count >= MAX_FEEDBACK_RETRIES:
+          return []
+        self.feedback_retry_count += 1
+      else:
+        self.feedback_retry_count = 0
+      self.feedback_blocked_signature = None
       self.feedback_retry_after_nanos = 0
 
     self.remaining_steps = target_display - current_display
@@ -226,5 +222,4 @@ class TeslaSpeedLimitController:
     self.pending_since_nanos = now_nanos
     self.pending_direction = direction
     self.pending_speed_display = current_display
-    self.pending_step = step
     return [CanData(SWITCH_STATUS_ADDRESS, data, VEHICLE_BUS)]
