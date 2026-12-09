@@ -223,6 +223,22 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.safety.set_controls_allowed(True)
     self.assertTrue(self._tx(self._speed_wheel_msg(1)))
 
+  def test_auto_speed_limit_allows_one_and_five_ticks(self):
+    self._enable_auto_speed_limit()
+    self.assertTrue(self._rx(self._speed_wheel_msg(0)))
+    self.safety.set_controls_allowed(True)
+    for i, ticks in enumerate((1, 5, 0x3F, 0x3B)):
+      self.safety.set_timer(i * 300000)
+      self.assertTrue(self._tx(self._speed_wheel_msg(ticks)), f"tick encoding {ticks:#04x}")
+
+  def test_auto_speed_limit_rejects_other_tick_values(self):
+    for ticks in (2, 4, 0x3E, 0x3C):
+      with self.subTest(ticks=ticks):
+        self._enable_auto_speed_limit()
+        self.assertTrue(self._rx(self._speed_wheel_msg(0)))
+        self.safety.set_controls_allowed(True)
+        self.assertFalse(self._tx(self._speed_wheel_msg(ticks)))
+
   def _accel_msg(self, accel: float):
     # For common.LongitudinalAccelSafetyTest
     return self._long_control_msg(10, accel_limits=(accel, max(accel, 0)))
