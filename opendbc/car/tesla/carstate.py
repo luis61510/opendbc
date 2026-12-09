@@ -1,5 +1,6 @@
 import copy
 import math
+import time
 from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
@@ -202,6 +203,14 @@ class CarState(CarStateBase, CarStateExt):
     # Messages needed by carcontroller
     self.das_control = copy.copy(cp_ap_party.vl["DAS_control"])
     self.das_steering_control = copy.copy(cp_ap_party.vl["DAS_steeringControl"])
+
+    # Keep the raw, validated Tesla speed-wheel frame as a template.
+    # The automatic set-speed controller changes only the wheel tick bits;
+    # all OEM-reserved bits and the original mux value are preserved.
+    if Bus.adas in can_parsers:
+      speed_button_state = can_parsers[Bus.adas].message_states.get(0x3C2)
+      if speed_button_state is not None and speed_button_state.last_dat:
+        self.update_speed_button_template(speed_button_state.last_dat, time.monotonic_ns())
 
     CarStateExt.update(self, ret, ret_sp, can_parsers)
     # An AP hybrid session deliberately leaves Tesla AP active while SP may own
