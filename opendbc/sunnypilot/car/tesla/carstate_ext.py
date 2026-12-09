@@ -71,6 +71,7 @@ class CarStateExt:
     self._dyn_high, self._dyn_low = 80, 70
     self.tesla_speed_button_template = None
     self.tesla_speed_button_template_nanos = 0
+    self._tesla_speed_button_last_update_count = 0
     self.tesla_speed_limit_target = 0.0
     self.tesla_speed_limit_target_valid = False
     self.tesla_speed_units = "KPH"
