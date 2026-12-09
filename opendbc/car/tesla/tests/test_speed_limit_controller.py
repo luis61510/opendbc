@@ -72,10 +72,13 @@ def test_controller_sends_one_tick_then_waits_for_speed_feedback():
   assert controller.remaining_steps == 18
   assert controller.update(fake_control(), state, 1_900_000_000) == []
 
+  # A one-unit movement is only partial feedback for the requested +5.
   state.out.cruiseState.speedCluster = 20.3
-  assert len(controller.update(fake_control(), state, 2_150_000_000)) == 1
+  assert controller.update(fake_control(), state, 2_150_000_000) == []
+  assert controller.pending_direction == 1
+  state.out.cruiseState.speedCluster = 21.4
   state.tesla_speed_button_template_nanos = 2_200_000_000
-  assert controller.update(fake_control(), state, 2_400_000_000) == []
+  assert len(controller.update(fake_control(), state, 2_400_000_000)) == 1
 
 
 def test_first_target_waits_and_ignores_intermediate_max_change():
@@ -484,6 +487,23 @@ def test_controller_uses_five_step_then_single_steps_from_instrument_feedback():
   state.out.cruiseState.speedCluster = 90.0 / 3.6
   assert controller.update(control, state, 3_500_000_000) == []
   assert controller.remaining_steps == 0
+
+
+@pytest.mark.parametrize("partial_delta", (1, 2, 3, 4))
+def test_controller_waits_for_full_five_unit_feedback(partial_delta):
+  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
+  state = fake_state(current_speed=82.0 / 3.6, target_speed=90.0 / 3.6, template_time=1_000_000_000)
+  control = fake_control()
+
+  controller.update(control, state, 1_000_000_000)
+  assert len(controller.update(control, state, 1_500_000_000)) == 1
+  assert controller.pending_step == 5
+
+  state.out.cruiseState.speedCluster = (82.0 + partial_delta) / 3.6
+  state.tesla_speed_button_template_nanos = 2_000_000_000
+  assert controller.update(control, state, 2_000_000_000) == []
+  assert controller.pending_direction == 1
+  assert controller.pending_step == 5
 
 
 def test_controller_does_not_accept_opposite_direction_as_step_feedback():
