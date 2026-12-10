@@ -279,13 +279,9 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
       int steering_control_type = msg->data[2] >> 6;
       bool tesla_stock_steering_control_now = steering_control_type != 0;  // "NONE"
 
-      // Only consider rising edges while controls are not allowed
-      if (tesla_stock_steering_control_now && !tesla_stock_steering_control_prev && !(controls_allowed || controls_allowed_lateral)) {
-        tesla_stock_steering_control = true;
-      }
-      if (!tesla_stock_steering_control_now) {
-        tesla_stock_steering_control = false;
-      }
+      // Stock steering (including Autopark) takes ownership immediately,
+      // even if OP controls were active in the previous frame.
+      tesla_stock_steering_control = tesla_stock_steering_control_now;
       tesla_stock_steering_control_prev = tesla_stock_steering_control_now;
     }
   }
@@ -317,8 +313,9 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
   bool longitudinal_takeover = false;
   bool lateral_takeover = false;
 
-  // Don't send any messages when Autopark is active
-  if (tesla_summon) {
+  // Stock steering ownership (including factory Autopark) blocks every OP TX frame.
+  // This prevents both lateral and longitudinal commands from competing with Tesla.
+  if (tesla_summon || tesla_stock_steering_control) {
     violation = true;
   }
 

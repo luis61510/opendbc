@@ -185,8 +185,9 @@ class CarState(CarStateBase, CarStateExt):
     # On FSD 14+, ANGLE_CONTROL behavior changed to allow user winddown while actuating.
     # FSD switched from using ANGLE_CONTROL to LANE_KEEP_ASSIST to likely keep the old steering override disengage logic.
     # LKAS switched from LANE_KEEP_ASSIST to ANGLE_CONTROL to likely allow overriding LKAS events smoothly
-    lkas_ctrl_type = get_steer_ctrl_type(self.CP.flags, 2)
-    ret.stockLkas = cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"] == lkas_ctrl_type  # LANE_KEEP_ASSIST
+    # Any non-NONE OEM steering request can indicate factory Autopark or stock steering.
+    # Yield OP control for ANGLE_CONTROL, LANE_KEEP_ASSIST, and emergency requests.
+    ret.stockLkas = int(cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"]) != 0
     autopilot_state = int(cp_ap_party.vl["DAS_status"]["DAS_autopilotState"])
     # Block auxiliary button injection through active, aborting, and fault AP
     # states. Only the idle/available states 0..2 are safe for it to resume.
