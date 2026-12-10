@@ -103,6 +103,8 @@ class CarController(CarControllerBase):
     if stock_lateral:
       # Tesla factory steering/autopark owns the vehicle; do not send OP longitudinal frames.
       self.accel_sent = 0.0
+      self.leaving_stock_pending = False
+      self.sp_takeover_ramp_frames = 0
 
     if self.CP.openpilotLongitudinalControl and not stock_lateral:
       entering_stock = CS.tesla_stock_longitudinal_active and not self.prev_stock_longitudinal
