@@ -50,9 +50,13 @@ class CarController(CarControllerBase):
   def update(self, CC, CC_SP, CS, now_nanos):
     actuators = CC.actuators
     can_sends = []
-    can_sends.extend(self.ars408_transmitter.update(self.frame, CS.out))
-    speed_limit_sends = self.speed_limit_controller.update(CC, CS, now_nanos)
-    can_sends.extend(speed_limit_sends)
+    stock_lateral = bool(getattr(CS, "tesla_stock_lateral_active", False) or CS.out.stockLkas or CS.summon)
+    if not stock_lateral:
+      can_sends.extend(self.ars408_transmitter.update(self.frame, CS.out))
+      speed_limit_sends = self.speed_limit_controller.update(CC, CS, now_nanos)
+      can_sends.extend(speed_limit_sends)
+    else:
+      speed_limit_sends = []
     if speed_limit_sends:
       log_dynamic_acc(
         "carcontroller", "auto_speed_limit_tick", frame=self.frame,
@@ -67,7 +71,6 @@ class CarController(CarControllerBase):
     # Wait until the override condition clears before steering
     # Canceling is done on rising edge of CS.out.steeringDisengage and is handled generically with CC.cruiseControl.cancel
     lat_active = CC.latActive and not CS.out.steeringDisengage and not CS.out.accFaulted
-    stock_lateral = bool(getattr(CS, "tesla_stock_lateral_active", False))
     entering_stock_lateral = stock_lateral and not self.prev_stock_lateral
     leaving_stock_lateral = not stock_lateral and self.prev_stock_lateral
 
@@ -93,11 +96,15 @@ class CarController(CarControllerBase):
     if stock_lateral:
       self.steering_angle_sent = CS.out.steeringAngleDeg
 
-    if self.frame % 10 == 0:
+    if self.frame % 10 == 0 and not stock_lateral:
       can_sends.append(self.tesla_can.create_steering_allowed())
 
     # Longitudinal control
-    if self.CP.openpilotLongitudinalControl:
+    if stock_lateral:
+      # Tesla factory steering/autopark owns the vehicle; do not send OP longitudinal frames.
+      self.accel_sent = 0.0
+
+    if self.CP.openpilotLongitudinalControl and not stock_lateral:
       entering_stock = CS.tesla_stock_longitudinal_active and not self.prev_stock_longitudinal
       leaving_stock = not CS.tesla_stock_longitudinal_active and self.prev_stock_longitudinal
       if entering_stock:
@@ -139,7 +146,7 @@ class CarController(CarControllerBase):
       if self.dynamic_acc_debug_followup_frames > 0:
         self.dynamic_acc_debug_followup_frames -= 1
 
-    else:
+    elif not stock_lateral:
       # Increment counter so cancel is prioritized even without openpilot longitudinal
       if CC.cruiseControl.cancel:
         cntr = (CS.das_control["DAS_controlCounter"] + 1) % 8
