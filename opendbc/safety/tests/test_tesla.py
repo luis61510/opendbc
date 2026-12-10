@@ -415,6 +415,24 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     self.assertEqual(0, self.safety.safety_fwd_hook(2, lkas_msg_cam.addr))
     self.assertFalse(self._tx(no_lkas_msg))
 
+  def test_stock_autopark_takes_ownership_while_op_enabled(self):
+    # Factory Autopark uses the OEM ANGLE_CONTROL request on bus 2.
+    stock_autopark = self._angle_cmd_msg(0, state=self.steer_control_types["ANGLE_CONTROL"], bus=2)
+    stock_idle = self._angle_cmd_msg(0, state=self.steer_control_types["NONE"], bus=2)
+    op_steer = self._angle_cmd_msg(0, state=self.steer_control_types["ANGLE_CONTROL"])
+    op_cancel = self._long_control_msg(0, acc_state=self.acc_states["ACC_CANCEL_GENERIC_SILENT"])
+
+    self.safety.set_controls_allowed(True)
+    self.assertTrue(self._rx(stock_autopark))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, stock_autopark.addr))
+    self.assertFalse(self._tx(op_steer))
+    self.assertFalse(self._tx(op_cancel))
+
+    # Once OEM steering request is gone, normal OP TX is permitted again.
+    self.assertTrue(self._rx(stock_idle))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, stock_idle.addr))
+    self.assertTrue(self._tx(op_steer))
+
   def test_angle_cmd_when_enabled(self):
     # We properly test lateral acceleration and jerk below
     pass
