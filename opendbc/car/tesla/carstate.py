@@ -111,7 +111,7 @@ class CarState(CarStateBase, CarStateExt):
     self.update_summon_state(summon_state, cruise_enabled)
 
     # Match panda safety cruise engaged logic
-    ret.cruiseState.enabled = cruise_enabled and not self.summon and not ret.stockLkas
+    ret.cruiseState.enabled = cruise_enabled and not self.summon
     if speed_units == "KPH":
       ret.cruiseState.speedCluster = cp_party.vl["DI_state"]["DI_digitalSpeed"] * CV.KPH_TO_MS
     elif speed_units == "MPH":
@@ -189,6 +189,7 @@ class CarState(CarStateBase, CarStateExt):
     # Any non-NONE OEM steering request can indicate factory Autopark or stock steering.
     # Yield OP control for ANGLE_CONTROL, LANE_KEEP_ASSIST, and emergency requests.
     ret.stockLkas = int(cp_ap_party.vl["DAS_steeringControl"]["DAS_steeringControlType"]) != 0
+    ret.cruiseState.enabled = ret.cruiseState.enabled and not ret.stockLkas
     autopilot_state = int(cp_ap_party.vl["DAS_status"]["DAS_autopilotState"])
     # Block auxiliary button injection through active, aborting, and fault AP
     # states. Only the idle/available states 0..2 are safe for it to resume.
