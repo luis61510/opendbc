@@ -7,6 +7,7 @@ from opendbc.car.lateral import get_max_angle_delta_vm, get_max_angle_vm
 from opendbc.car.tesla.teslacan import get_steer_ctrl_type
 from opendbc.car.tesla.values import CANBUS, CarControllerParams, STEER_DISENGAGE_THRESHOLD, TeslaSafetyFlags, TeslaFlags
 from opendbc.car.tesla.carcontroller import get_safety_CP
+from opendbc.car.tesla.interface import CarInterface
 from opendbc.car.structs import CarParams
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.can import CANDefine
@@ -788,6 +789,16 @@ class TestTeslaVehicleBusSafety(TestTeslaSafetyBase):
       with self.subTest(actual=actual):
         self._rx(self._touch_points_msg(actual))
         self.assertEqual(-1, self.safety.get_mads_button_press())  # UNAVAILABLE
+
+
+class TestTeslaAPHandoffParamMapping(unittest.TestCase):
+  def test_ap_handoff_permissions_are_initialized_in_car_params(self):
+    cp = CarInterface.get_non_essential_params("TESLA_MODEL_Y")
+    cp_sp = CarInterface.get_non_essential_params_sp(cp, "TESLA_MODEL_Y")
+    required = (TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF |
+                TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
+    self.assertEqual(required, cp_sp.safetyParam & required,
+                     "Tesla Panda safety must receive both AP handoff permissions before runtime config")
 
 
 if __name__ == "__main__":
