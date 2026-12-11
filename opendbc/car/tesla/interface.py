@@ -63,4 +63,12 @@ class CarInterface(CarInterfaceBase):
       ret.flags |= TeslaFlagsSP.HAS_VEHICLE_BUS.value
       ret.safetyParam |= TeslaSafetyFlagsSP.HAS_VEHICLE_BUS
 
+    # AP hybrid handoff markers are consumed by Tesla Panda safety. Keep the
+    # safety permissions in sync with the enabled CarParamsSP feature flag;
+    # without these bits, the internal 0x488/0x2B9 markers are rejected and
+    # OEM forwarding ownership never changes.
+    if ret.flags & TeslaFlagsSP.AP_HYBRID.value:
+      ret.safetyParam |= (TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF |
+                          TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
+
     return ret
