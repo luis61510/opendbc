@@ -143,12 +143,11 @@ def _initialize_tesla_dynamic_auto_stock(CP: structs.CarParams, CP_SP: structs.C
 
 
 def _initialize_tesla_ap_stalk_handoff(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> None:
-  # The double-stalk AP takeover is independent of the optional AP Hybrid
-  # setting. These safety bits only authorize Panda's internal handoff markers;
-  # they do not grant OP active steering or acceleration.
-  if CP.brand == 'tesla' and CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
-    CP_SP.safetyParam |= (TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF |
-                          TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
+  # AP stalk takeover uses a dedicated safety capability and does not depend on
+  # the optional vehicle-bus harness or the AP Hybrid feature setting.
+  # Panda independently observes DAS_status before releasing two-axis ownership.
+  if CP.brand == 'tesla':
+    CP_SP.safetyParam |= TeslaSafetyFlagsSP.AP_STALK_HANDOFF
 
 
 def _initialize_tesla_ap_hybrid(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
