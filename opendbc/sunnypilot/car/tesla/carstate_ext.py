@@ -20,7 +20,7 @@ ButtonType = structs.CarState.ButtonEvent.Type
 DYNAMIC_STOCK_MAX_ACCEL_ERROR = 0.7
 DYNAMIC_STOCK_MAX_ACCEL_MAX = 1.0
 DYNAMIC_STOCK_MAX_EGO_ACCEL = 0.35
-TESLA_AP_ACTIVE_STATES = frozenset((3, 4, 5, 6))
+TESLA_AP_ACTIVE_STATES = frozenset((3, 4, 5, 6, 7))  # Include ABORTING until OEM ownership settles
 TESLA_AP_EXIT_STATES = frozenset((8, 9))
 TESLA_AP_FAULT_STATES = frozenset((14, 15))
 AP_HYBRID_EXIT_CONFIRM_SAMPLES = 3
@@ -255,6 +255,16 @@ class CarStateExt:
             not ret.accFaulted and self._stock_accel_compatible())
 
   def _update_ap_dynamic_longitudinal(self, ret: structs.CarState, speed_kph: float, autopilot_state: int) -> None:
+    # A stalk-requested AP session is always full OEM control, independent of
+    # the optional speed-based AP hybrid longitudinal mode.
+    if getattr(self, "ap_stalk_takeover_active", False):
+      self._set_longitudinal_source(TeslaLongitudinalSource.apHybridStock)
+      self.tesla_stock_lateral_active = True
+      self._ap_dynamic_to_stock_frames = 0
+      self._ap_dynamic_to_sp_frames = 0
+      self._ap_dynamic_cooldown_frames = 0
+      return
+
     if not self._ap_dynamic_long_enabled:
       self._ap_dynamic_to_stock_frames = 0
       self._ap_dynamic_to_sp_frames = 0
@@ -302,6 +312,11 @@ class CarStateExt:
             bool(getattr(self, "_lane_change_active", False)))
 
   def _update_ap_dynamic_lateral(self, ret: structs.CarState, speed_kph: float, autopilot_state: int) -> None:
+    if getattr(self, "ap_stalk_takeover_active", False):
+      self.tesla_stock_lateral_active = True
+      self._ap_lateral_resume_frames = 0
+      return
+
     stock_lateral_available = (self._ap_dynamic_long_enabled and
                                self._get_longitudinal_source() == TeslaLongitudinalSource.apHybridStock)
     override_active = self._ap_lateral_override_active(ret)
@@ -373,9 +388,10 @@ class CarStateExt:
                               autopilot_state=autopilot_state)
     self._ap_hybrid_lateral_rejected = lateral_blocked
 
-    requested = (self._ap_hybrid_enabled and self._is_ap_active_state(autopilot_state) and
-                 ret.cruiseState.enabled and not ret.accFaulted and
-                 (self.tesla_ap_hybrid_active or lateral_control_ready))
+    stalk_takeover = bool(getattr(self, "ap_stalk_takeover_active", False))
+    requested = ((self._ap_hybrid_enabled or stalk_takeover) and self._is_ap_active_state(autopilot_state) and
+                 (stalk_takeover or ret.cruiseState.enabled) and not ret.accFaulted and
+                 (stalk_takeover or self.tesla_ap_hybrid_active or lateral_control_ready))
     if requested:
       self._ap_hybrid_exit_samples = 0
       self._ap_lane_change_hold_logged = False
@@ -389,13 +405,15 @@ class CarStateExt:
         # forcing a needless AP -> SP -> AP round trip that can remain stuck on
         # SP behind the later handoff validation gates. Below the threshold SP
         # takes both axes as intended.
-        initial_source = (TeslaLongitudinalSource.sp if self._ap_dynamic_long_enabled and speed_kph < self._dyn_high
-                          else TeslaLongitudinalSource.apHybridStock)
+        initial_source = (TeslaLongitudinalSource.apHybridStock if stalk_takeover else
+                          TeslaLongitudinalSource.sp if self._ap_dynamic_long_enabled and speed_kph < self._dyn_high else
+                          TeslaLongitudinalSource.apHybridStock)
         self._set_longitudinal_source(initial_source)
         self._ap_driver_lateral_takeover = False
-        self.tesla_stock_lateral_active = (self._ap_dynamic_long_enabled and
-                                            initial_source == TeslaLongitudinalSource.apHybridStock and
-                                            not self._ap_lateral_override_active(ret))
+        self.tesla_stock_lateral_active = (stalk_takeover or
+                                            (self._ap_dynamic_long_enabled and
+                                             initial_source == TeslaLongitudinalSource.apHybridStock and
+                                             not self._ap_lateral_override_active(ret)))
         self._ap_dynamic_to_stock_frames = 0
         self._ap_dynamic_to_sp_frames = 0
         self._ap_dynamic_cooldown_frames = 0
@@ -423,12 +441,14 @@ class CarStateExt:
 
     if self.tesla_ap_hybrid_active and autopilot_state in TESLA_AP_EXIT_STATES:
       self._ap_hybrid_exit_samples = 0
-      self.tesla_stock_lateral_active = False
+      if not getattr(self, "ap_stalk_takeover_active", False):
+        self.tesla_stock_lateral_active = False
       self._ap_lateral_resume_frames = 0
       return True
 
     if self.tesla_ap_hybrid_active and autopilot_state in (0, 1, 2):
-      self.tesla_stock_lateral_active = False
+      if not getattr(self, "ap_stalk_takeover_active", False):
+        self.tesla_stock_lateral_active = False
       self._ap_lateral_resume_frames = 0
       if status_sample_updated:
         self._ap_hybrid_exit_samples += 1
@@ -441,9 +461,18 @@ class CarStateExt:
       oem_control_active = (self._get_longitudinal_source() == TeslaLongitudinalSource.apHybridStock or
                             self.tesla_stock_lateral_active)
       restore_source = self._ap_hybrid_restore_source
+      stalk_session = bool(getattr(self, "ap_stalk_takeover_active", False))
       self.tesla_ap_hybrid_active = False
-      self.tesla_stock_lateral_active = False
-      self._set_longitudinal_source(restore_source)
+      if stalk_session:
+        # Keep Panda in OEM passthrough after AP exits. OP must not reclaim
+        # either axis until the driver explicitly pulls DOWN once.
+        self.ap_stalk_takeover_active = False
+        self.ap_stalk_lockout = True
+        self._set_longitudinal_source(TeslaLongitudinalSource.apHybridStock)
+        self.tesla_stock_lateral_active = True
+      else:
+        self.tesla_stock_lateral_active = False
+        self._set_longitudinal_source(restore_source)
       self._ap_hybrid_restore_source = TeslaLongitudinalSource.sp
       self._ap_hybrid_exit_samples = 0
       self._ap_dynamic_to_stock_frames = 0
@@ -701,11 +730,19 @@ class CarStateExt:
     self._oem_auto_lane_change_state = int(cp_ap_party.vl["DAS_status"]["DAS_autoLaneChangeState"])
     status_counter = int(cp_ap_party.vl["DAS_status"]["DAS_statusCounter"])
     if ret.accFaulted:
-      # A real cruise fault terminates ownership; the controller sends a zero
-      # cancel, never an active SP takeover from a stale carControl packet.
-      self._set_longitudinal_source(TeslaLongitudinalSource.sp)
+      # A fault still must not silently hand the vehicle back to OP after a
+      # driver-requested stock AP session.
+      stalk_session = bool(getattr(self, "ap_stalk_takeover_active", False) or
+                           getattr(self, "ap_stalk_lockout", False))
       self.tesla_ap_hybrid_active = False
-      self.tesla_stock_lateral_active = False
+      if stalk_session:
+        self.ap_stalk_takeover_active = False
+        self.ap_stalk_lockout = True
+        self._set_longitudinal_source(TeslaLongitudinalSource.apHybridStock)
+        self.tesla_stock_lateral_active = True
+      else:
+        self._set_longitudinal_source(TeslaLongitudinalSource.sp)
+        self.tesla_stock_lateral_active = False
       self._ap_hybrid_restore_source = TeslaLongitudinalSource.sp
       self._ap_hybrid_exit_recovery_active = False
       self._ap_dynamic_to_stock_frames = self._ap_dynamic_to_sp_frames = 0
@@ -740,11 +777,13 @@ class CarStateExt:
       prev_touch_long = self.prev_touch_points_for_long
       self.prev_touch_points_for_long = self.active_touch_points
       if (self._touch_longitudinal_switch_enabled and not ap_hybrid_session_active and not ret.accFaulted and
+          not getattr(self, "ap_stalk_lockout", False) and
           prev_touch_long != 4 and self.active_touch_points == 4):
         self._toggle_stock_longitudinal_from_touch(ret, speed_kph)
 
     self._update_dynamic_manual_override(ret.cruiseState.enabled)
-    if self._dyn_enabled and not ap_hybrid_session_active and not ret.accFaulted:
+    if (self._dyn_enabled and not ap_hybrid_session_active and not ret.accFaulted and
+        not getattr(self, "ap_stalk_lockout", False)):
       self._dyn_cooldown_frames = max(0, self._dyn_cooldown_frames - 1)
       stock_counter = int(self.das_control["DAS_controlCounter"])
       stock_das_updated = self._stock_counter_last is None or stock_counter != self._stock_counter_last
