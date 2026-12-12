@@ -170,6 +170,10 @@ class TestTeslaApStalkPreRelease(unittest.TestCase):
     state.ap_stalk_takeover_active = False
     state.ap_stalk_lockout = False
     state.tesla_stock_lateral_active = False
+    state.tesla_stock_longitudinal_active = False
+    state.tesla_longitudinal_source = TeslaLongitudinalSource.apHybridStock
+    state._ap_hybrid_exit_recovery_active = False
+    state._ap_hybrid_exit_recovery_samples = 0
     return state
 
   def test_double_down_edge_starts_release_and_inhibit_window(self):
@@ -195,6 +199,17 @@ class TestTeslaApStalkPreRelease(unittest.TestCase):
     state.update_ap_stalk_handoff(1.10, 0, False, False, False)
     self.assertTrue(state.update_ap_stalk_handoff(1.30, 3, False, False, False))
     self.assertTrue(state.ap_stalk_takeover_pending)
+
+  def test_single_down_pull_explicitly_rearms_op_after_ap_lockout(self):
+    state = self._state()
+    state.ap_stalk_lockout = True
+    state.tesla_stock_lateral_active = True
+    state.tesla_stock_longitudinal_active = True
+    self.assertFalse(state.update_ap_stalk_handoff(5.00, 3, False, False, False))
+    self.assertFalse(state.ap_stalk_lockout)
+    self.assertFalse(state.tesla_stock_lateral_active)
+    self.assertFalse(state.tesla_stock_longitudinal_active)
+    self.assertEqual(TeslaLongitudinalSource.sp, state.tesla_longitudinal_source)
 
   def test_stock_ap_active_clears_pre_release_gate(self):
     state = self._state()
