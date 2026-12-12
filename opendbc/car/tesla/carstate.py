@@ -43,6 +43,45 @@ class CarState(CarStateBase, CarStateExt):
     self.das_control = None
     self.das_steering_control = None
 
+    # Double-pull right-stalk handoff: release OP first, then leave a short
+    # inhibit window for Tesla AP to become active. AP ownership itself is
+    # handled by the subsequent AP-hybrid integration stage.
+    self.stalk_down_prev = False
+    self.last_stalk_down_ts = -10.0
+    self.ap_stalk_handoff_until = -10.0
+    self.ap_stalk_handoff_started = -10.0
+    self.ap_stalk_handoff_disengaging = False
+
+  def update_ap_stalk_handoff(self, now: float, stalk_status: int, op_cruise_active: bool,
+                              op_steering_active: bool, stock_ap_active: bool) -> bool:
+    """Return True while OP must remain released after a double right-stalk pull."""
+    stalk_down = int(stalk_status) in (3, 4)  # DOWN_1 / DOWN_2
+    stalk_down_rising = stalk_down and not self.stalk_down_prev
+    self.stalk_down_prev = stalk_down
+
+    if stalk_down_rising:
+      is_double_pull = (now - self.last_stalk_down_ts) <= 0.60
+      self.last_stalk_down_ts = now
+      if is_double_pull and (op_cruise_active or op_steering_active):
+        self.ap_stalk_handoff_started = now
+        self.ap_stalk_handoff_until = now + 2.5
+        self.ap_stalk_handoff_disengaging = True
+
+    # Once Tesla reports AP active, stop suppressing normal cruise publication
+    # so the subsequent AP ownership stage can confirm the takeover.
+    if stock_ap_active:
+      self.ap_stalk_handoff_disengaging = False
+      self.ap_stalk_handoff_until = -10.0
+      return False
+
+    if self.ap_stalk_handoff_disengaging:
+      op_released = not op_cruise_active and not op_steering_active
+      release_deadline = now - self.ap_stalk_handoff_started >= 0.5
+      if op_released or release_deadline:
+        self.ap_stalk_handoff_disengaging = False
+
+    return self.ap_stalk_handoff_disengaging or now < self.ap_stalk_handoff_until
+
   def update_summon_state(self, summon_state: str, cruise_enabled: bool):
     summon_now = summon_state in ("ACTIVE", "COMPLETE", "SELFPARK_STARTED")
     if summon_now and not self.summon_prev and not self.cruise_enabled_prev:
@@ -112,6 +151,22 @@ class CarState(CarStateBase, CarStateExt):
 
     # Match panda safety cruise engaged logic
     ret.cruiseState.enabled = cruise_enabled and not self.summon
+
+    # Detect the physical right-stalk double DOWN gesture and release OP
+    # before Tesla's native AP engagement sequence begins.
+    autopilot_state = int(cp_ap_party.vl["DAS_status"]["DAS_autopilotState"])
+    stock_ap_active = autopilot_state in (3, 4, 5, 6, 7)  # active / aborting
+    epas_eac_state = int(epas_status["EPAS3S_eacStatus"])
+    op_steering_active = epas_eac_state in (2, 4, 5) and not stock_ap_active
+    stalk_handoff_block_op = False
+    if Bus.adas in can_parsers:
+      vehicle_parser = can_parsers[Bus.adas]
+      if getattr(vehicle_parser, "can_valid", False):
+        stalk_status = int(vehicle_parser.vl["SCCM_rightStalk"]["SCCM_rightStalkStatus"])
+        stalk_handoff_block_op = self.update_ap_stalk_handoff(
+          time.monotonic(), stalk_status, ret.cruiseState.enabled,
+          op_steering_active, stock_ap_active,
+        )
     if speed_units == "KPH":
       ret.cruiseState.speedCluster = cp_party.vl["DI_state"]["DI_digitalSpeed"] * CV.KPH_TO_MS
     elif speed_units == "MPH":
@@ -220,6 +275,13 @@ class CarState(CarStateBase, CarStateExt):
     # carState/carStateSP publication race.
     if suppress_invalid_lkas or self._ap_hybrid_lkas_suppressed(autopilot_state):
       ret.invalidLkasSetting = False
+
+    # Fail closed during the handoff window: OP longitudinal is disabled by
+    # cruiseState and OP lateral by invalidLkasSetting. AP-active states are
+    # deliberately excluded so the next integration stage can detect takeover.
+    if stalk_handoff_block_op and not stock_ap_active:
+      ret.cruiseState.enabled = False
+      ret.invalidLkasSetting = True
 
     return ret, ret_sp
 
