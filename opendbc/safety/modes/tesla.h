@@ -470,6 +470,12 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     }
   }
 
+  // APS_eacMonitor grants OP lateral permission; never transmit it while
+  // Tesla AP owns the steering axis.
+  if ((msg->addr == 0x27DU) && tesla_ap_stalk_session_active) {
+    violation = true;
+  }
+
   if (msg->addr == 0x679U) {
     const uint32_t now = microsecond_timer_get();
     const bool fresh = tesla_ambient_template_valid &&
