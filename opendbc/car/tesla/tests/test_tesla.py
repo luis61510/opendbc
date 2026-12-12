@@ -19,8 +19,8 @@ from opendbc.car.tesla.values import CAR, FSD_14_FW, TeslaFlags, TeslaSafetyFlag
 from opendbc.sunnypilot.car.tesla.carstate_ext import (AP_HYBRID_EXIT_RECOVERY_CONFIRM_SAMPLES, CarStateExt,
                                                         TeslaLongitudinalSource)
 from opendbc.sunnypilot.car.tesla import dynamic_acc_debug
-from opendbc.sunnypilot.car.interfaces import (_initialize_tesla_ap_hybrid, _initialize_tesla_auto_speed_limit,
-                                               _initialize_tesla_dynamic_auto_stock)
+from opendbc.sunnypilot.car.interfaces import (_initialize_tesla_ap_hybrid, _initialize_tesla_ap_stalk_handoff,
+                                               _initialize_tesla_auto_speed_limit, _initialize_tesla_dynamic_auto_stock)
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP, TeslaSafetyFlagsSP
 
 Ecu = CarParams.Ecu
@@ -166,6 +166,10 @@ class TestTeslaApStalkPreRelease(unittest.TestCase):
     state.ap_stalk_handoff_until = -10.0
     state.ap_stalk_handoff_started = -10.0
     state.ap_stalk_handoff_disengaging = False
+    state.ap_stalk_takeover_pending = False
+    state.ap_stalk_takeover_active = False
+    state.ap_stalk_lockout = False
+    state.tesla_stock_lateral_active = False
     return state
 
   def test_double_down_edge_starts_release_and_inhibit_window(self):
@@ -185,11 +189,12 @@ class TestTeslaApStalkPreRelease(unittest.TestCase):
     self.assertFalse(state.update_ap_stalk_handoff(1.20, 3, True, True, False))
     self.assertFalse(state.ap_stalk_handoff_disengaging)
 
-  def test_double_pull_without_op_active_does_not_start_release(self):
+  def test_double_pull_without_op_active_still_requests_stock_ap(self):
     state = self._state()
     state.update_ap_stalk_handoff(1.00, 3, False, False, False)
     state.update_ap_stalk_handoff(1.10, 0, False, False, False)
-    self.assertFalse(state.update_ap_stalk_handoff(1.30, 3, False, False, False))
+    self.assertTrue(state.update_ap_stalk_handoff(1.30, 3, False, False, False))
+    self.assertTrue(state.ap_stalk_takeover_pending)
 
   def test_stock_ap_active_clears_pre_release_gate(self):
     state = self._state()
@@ -198,7 +203,75 @@ class TestTeslaApStalkPreRelease(unittest.TestCase):
     self.assertTrue(state.update_ap_stalk_handoff(1.30, 3, True, False, False))
     self.assertFalse(state.update_ap_stalk_handoff(1.35, 0, True, False, True))
     self.assertFalse(state.ap_stalk_handoff_disengaging)
+    self.assertTrue(state.ap_stalk_takeover_active)
+    self.assertFalse(state.ap_stalk_takeover_pending)
     self.assertFalse(state.update_ap_stalk_handoff(1.40, 0, True, False, False))
+
+
+
+  def test_ap_stalk_handoff_flags_are_enabled_without_ap_hybrid_setting(self):
+    cp = SimpleNamespace(brand="tesla", openpilotLongitudinalControl=True)
+    cp_sp = SimpleNamespace(flags=TeslaFlagsSP.HAS_VEHICLE_BUS, safetyParam=0)
+
+    _initialize_tesla_ap_stalk_handoff(cp, cp_sp)
+
+    self.assertTrue(cp_sp.safetyParam & TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF)
+    self.assertTrue(cp_sp.safetyParam & TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
+    self.assertFalse(cp_sp.flags & TeslaFlagsSP.AP_HYBRID)
+
+
+class TestTeslaApStalkFullOwnership(unittest.TestCase):
+  def _state(self):
+    state = CarStateExt.__new__(CarStateExt)
+    cp = structs.CarParams()
+    cp_sp = structs.CarParamsSP()
+    CarStateExt.__init__(state, cp, cp_sp)
+    state.ap_stalk_takeover_active = True
+    state.ap_stalk_lockout = False
+    state.das_control = {
+      "DAS_setSpeed": 60.0,
+      "DAS_accState": 4,
+      "DAS_aebEvent": 0,
+      "DAS_accelMin": 0.0,
+      "DAS_accelMax": 0.0,
+      "DAS_controlCounter": 0,
+    }
+    state.das_steering_control = {"DAS_steeringControlType": 0}
+    state._lateral_control_ready = False
+    state._oem_auto_lane_change_state = 0
+    ret = SimpleNamespace(
+      cruiseState=SimpleNamespace(enabled=False),
+      accFaulted=False, brakePressed=False, gasPressed=False,
+      steeringTorque=0.0, leftBlinker=False, rightBlinker=False, aEgo=0.0,
+    )
+    return state, ret
+
+  def test_double_stalk_ap_request_takes_both_axes_even_when_op_is_off(self):
+    state, ret = self._state()
+    with patch.object(dynamic_acc_debug, "log_dynamic_acc"):
+      active = state._update_ap_hybrid(ret, 3, 60.0, status_counter=1, lateral_control_ready=False)
+
+    self.assertTrue(active)
+    self.assertTrue(state.tesla_ap_hybrid_active)
+    self.assertTrue(state.tesla_stock_longitudinal_active)
+    self.assertTrue(state.tesla_stock_lateral_active)
+    self.assertEqual(TeslaLongitudinalSource.apHybridStock, state._get_longitudinal_source())
+
+  def test_stock_axes_remain_owned_until_ap_exit_is_confirmed_then_lock_out_op(self):
+    state, ret = self._state()
+    with patch.object(dynamic_acc_debug, "log_dynamic_acc"):
+      state._update_ap_hybrid(ret, 3, 60.0, status_counter=1, lateral_control_ready=False)
+      self.assertTrue(state._update_ap_hybrid(ret, 8, 60.0, status_counter=2, lateral_control_ready=False))
+      self.assertTrue(state.tesla_stock_lateral_active)
+      self.assertTrue(state._update_ap_hybrid(ret, 0, 60.0, status_counter=3, lateral_control_ready=False))
+      self.assertTrue(state._update_ap_hybrid(ret, 0, 60.0, status_counter=4, lateral_control_ready=False))
+      self.assertFalse(state._update_ap_hybrid(ret, 0, 60.0, status_counter=5, lateral_control_ready=False))
+
+    self.assertFalse(state.tesla_ap_hybrid_active)
+    self.assertTrue(state.ap_stalk_lockout)
+    self.assertTrue(state.tesla_stock_longitudinal_active)
+    self.assertTrue(state.tesla_stock_lateral_active)
+    self.assertEqual(TeslaLongitudinalSource.apHybridStock, state._get_longitudinal_source())
 
 
 class TestTeslaLongitudinalHandoff(unittest.TestCase):
