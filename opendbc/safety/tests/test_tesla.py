@@ -681,7 +681,7 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
 
     # AP_ACTIVE_FSD, ABORTING, ABORTED, FAULT and SNA all retain the
     # ownership latch until two consecutive valid idle states are observed.
-    for counter, state in enumerate((6, 8, 9, 14, 15)):
+    for counter, state in enumerate((3, 6, 7, 8, 9, 14, 15)):
       self.assertTrue(self._rx(self._ap_status_msg(state, counter)))
       self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
       self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
