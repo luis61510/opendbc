@@ -614,6 +614,35 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.assertTrue(self._tx(sp_takeover))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
 
+  def test_ap_stalk_handoff_transfers_both_axes_to_oem_passthrough(self):
+    flags = (TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF |
+             TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
+    self.addCleanup(self.safety.set_current_safety_param_sp, 0)
+    self.safety.set_current_safety_param_sp(flags)
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
+    self.safety.init_tests()
+    self.safety.set_controls_allowed(True)
+    self.safety.set_controls_allowed_lateral(True)
+
+    stock_steer = self._angle_cmd_msg(0, True, bus=2)
+    stock_long = self._long_control_msg(50, acc_state=self.acc_states["ACC_ON"],
+                                         accel_limits=(0, 0), bus=2, counter=3)
+    steer_handoff = self._angle_cmd_msg(0, 3, bus=0)
+    long_handoff = self._long_control_msg(50, acc_state=self.acc_states["ACC_ON"],
+                                          accel_limits=(0, 0), aeb_event=3, bus=0, counter=3)
+
+    self.assertTrue(self._rx(stock_steer))
+    self.assertTrue(self._rx(stock_long))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+
+    # Panda consumes both internal markers; neither marker reaches the car.
+    self.assertFalse(self._tx(steer_handoff))
+    self.assertFalse(self._tx(long_handoff))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+
+
   def test_rejected_sp_lateral_takeover_keeps_oem_forwarding_open(self):
     self.addCleanup(self.safety.set_current_safety_param_sp, 0)
     self.safety.set_current_safety_param_sp(TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
