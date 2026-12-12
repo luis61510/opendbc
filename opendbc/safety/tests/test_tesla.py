@@ -708,6 +708,9 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.safety.set_controls_allowed_lateral(True)
 
     # Startup is fail-closed until two sequential idle AP states are observed.
+    self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
+    self.assertFalse(self._tx(self._long_control_msg(
+      50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=2)))
     self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
     self.assertTrue(self._rx(self._ap_status_msg(2, 1)))
 
