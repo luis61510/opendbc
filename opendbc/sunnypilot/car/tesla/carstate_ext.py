@@ -389,7 +389,9 @@ class CarStateExt:
     self._ap_hybrid_lateral_rejected = lateral_blocked
 
     stalk_takeover = bool(getattr(self, "ap_stalk_takeover_active", False))
-    requested = ((self._ap_hybrid_enabled or stalk_takeover) and self._is_ap_active_state(autopilot_state) and
+    stalk_ap_exiting = stalk_takeover and autopilot_state in TESLA_AP_EXIT_STATES
+    requested = ((self._ap_hybrid_enabled or stalk_takeover) and
+                 (self._is_ap_active_state(autopilot_state) or stalk_ap_exiting) and
                  (stalk_takeover or ret.cruiseState.enabled) and not ret.accFaulted and
                  (stalk_takeover or self.tesla_ap_hybrid_active or lateral_control_ready))
     if requested:
