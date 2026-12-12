@@ -660,6 +660,9 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     # Two consecutive valid idle AP states release Panda's latch. Host-side
     # lockout still decides when OP may actually be re-enabled.
     self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
+    # A repeated/stale counter must not count as a second idle confirmation.
+    self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
     self.assertTrue(self._rx(self._ap_status_msg(2, 1)))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
