@@ -579,8 +579,8 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     too_bright = valid_alert.copy()
     too_bright[4] = 0xE5
     invalid_alerts.append(too_bright)
-    for alert in invalid_alerts:
-      self.safety.set_timer(self.safety.get_timer() + 80000)
+    for index, alert in enumerate(invalid_alerts):
+      self.safety.set_timer(160000 + index * 80000)
       self.assertFalse(self._tx(self._ambient_msg(alert)))
 
   def test_ambient_lighting_requires_vehicle_bus_and_fresh_template(self):
