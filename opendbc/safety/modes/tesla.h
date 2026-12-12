@@ -55,6 +55,8 @@ static bool tesla_ap_stock_lateral_active = false;
 static bool tesla_ap_stalk_handoff = false;
 static bool tesla_ap_stalk_session_active = false;
 static uint8_t tesla_ap_stalk_idle_count = 0U;
+static bool tesla_ap_status_counter_valid = false;
+static uint8_t tesla_ap_status_counter = 0U;
 static bool tesla_auto_speed_limit = false;
 static bool tesla_ars408_radar = false;
 static bool tesla_speed_button_rx_template_valid = false;
@@ -171,8 +173,15 @@ static void tesla_ambient_rx_observer(const CANPacket_t *msg) {
     // states deliberately keep the latch closed until an explicit idle state.
     if ((GET_LEN(msg) == 8U) && (msg->bus == 2U) && (msg->addr == 0x39BU) &&
         (tesla_get_checksum(msg) == tesla_compute_checksum(msg))) {
-      const uint8_t ap_state = msg->data[0] & 0x0FU;  // DAS_autopilotState
-      if ((ap_state >= 3U && ap_state <= 6U) || (ap_state == 8U)) {
+      const uint8_t counter = msg->data[6] >> 4;  // DAS_statusCounter
+      const uint8_t counter_delta = (counter - tesla_ap_status_counter) & 0x0FU;
+      const bool counter_valid = !tesla_ap_status_counter_valid ||
+        ((counter_delta > 0U) && (counter_delta <= 8U));
+      if (counter_valid) {
+        tesla_ap_status_counter = counter;
+        tesla_ap_status_counter_valid = true;
+        const uint8_t ap_state = msg->data[0] & 0x0FU;  // DAS_autopilotState
+        if ((ap_state >= 3U && ap_state <= 6U) || (ap_state == 8U)) {
         if (tesla_ap_stalk_handoff) {
           tesla_ap_stalk_session_active = true;
           tesla_ap_stock_lateral_active = true;
@@ -189,8 +198,9 @@ static void tesla_ambient_rx_observer(const CANPacket_t *msg) {
           tesla_stock_longitudinal_active = false;
           tesla_ap_stalk_idle_count = 0U;
         }
-      } else if (tesla_ap_stalk_session_active) {
-        tesla_ap_stalk_idle_count = 0U;
+        } else if (tesla_ap_stalk_session_active) {
+          tesla_ap_stalk_idle_count = 0U;
+        }
       }
     }
 
@@ -649,6 +659,8 @@ static safety_config tesla_init(uint16_t param) {
   tesla_ap_stalk_handoff = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_AP_STALK_HANDOFF);
   tesla_ap_stalk_session_active = false;
   tesla_ap_stalk_idle_count = 0U;
+  tesla_ap_status_counter_valid = false;
+  tesla_ap_status_counter = 0U;
   tesla_auto_speed_limit = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_AUTO_SPEED_LIMIT);
   tesla_ars408_radar = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_ARS408_RADAR);
 
