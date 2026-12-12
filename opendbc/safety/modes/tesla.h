@@ -681,6 +681,14 @@ static safety_config tesla_init(uint16_t param) {
   tesla_stock_steering_control_prev = false;
   tesla_stock_longitudinal_active = false;
   tesla_ap_stock_lateral_active = false;
+  // When this feature is configured, start fail-closed until Panda has seen
+  // two sequential, valid idle AP states. This prevents an AP-active vehicle
+  // from briefly receiving OP commands during C4 startup.
+  if (tesla_ap_stalk_handoff) {
+    tesla_ap_stalk_session_active = true;
+    tesla_stock_longitudinal_active = true;
+    tesla_ap_stock_lateral_active = true;
+  }
   tesla_speed_button_rx_template_valid = false;
   tesla_speed_button_rx_timestamp = 0U;
   tesla_speed_button_last_tx_valid = false;
