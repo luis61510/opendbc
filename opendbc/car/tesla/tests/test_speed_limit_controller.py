@@ -55,8 +55,8 @@ def test_vehicle_bus_parser_subscribes_to_speed_wheel_frame_without_alive_gate()
 def test_speed_wheel_frame_changes_only_signed_right_tick():
   assert create_speed_wheel_frame(IDLE_TEMPLATE, 1) == bytes.fromhex("2955000100000080")
   assert create_speed_wheel_frame(IDLE_TEMPLATE, -1) == bytes.fromhex("2955003f00000080")
-  assert create_speed_wheel_frame(IDLE_TEMPLATE, 5) == bytes.fromhex("2955000500000080")
-  assert create_speed_wheel_frame(IDLE_TEMPLATE, -5) == bytes.fromhex("2955003b00000080")
+  assert create_speed_wheel_frame(IDLE_TEMPLATE, 4) == bytes.fromhex("2955000400000080")
+  assert create_speed_wheel_frame(IDLE_TEMPLATE, -4) == bytes.fromhex("2955003c00000080")
 
 
 def test_controller_sends_one_tick_then_waits_for_speed_feedback():
@@ -68,7 +68,7 @@ def test_controller_sends_one_tick_then_waits_for_speed_feedback():
   assert len(sends) == 1
   assert sends[0].address == 0x3C2
   assert sends[0].src == 1
-  assert sends[0].dat == bytes.fromhex("2955000500000080")
+  assert sends[0].dat == bytes.fromhex("2955000400000080")
   assert controller.remaining_steps == 18
   assert controller.update(fake_control(), state, 1_900_000_000) == []
 
@@ -93,7 +93,7 @@ def test_first_target_waits_and_ignores_intermediate_max_change():
   assert not controller.manual_override_active
   sends = controller.update(fake_control(), state, 1_700_000_000)
   assert len(sends) == 1
-  assert sends[0].dat == bytes.fromhex("2955003b00000080")
+  assert sends[0].dat == bytes.fromhex("2955003c00000080")
 
 
 def test_first_transient_110_target_never_ticks_before_settling_at_100():
@@ -454,7 +454,7 @@ def test_controller_rejects_stale_template_or_invalid_limit():
 
 
 
-def test_controller_uses_five_step_then_single_steps_from_instrument_feedback():
+def test_controller_uses_four_step_then_single_steps_from_instrument_feedback():
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
   state = fake_state(current_speed=82.0 / 3.6, target_speed=90.0 / 3.6, template_time=1_000_000_000)
   control = fake_control()
@@ -464,11 +464,11 @@ def test_controller_uses_five_step_then_single_steps_from_instrument_feedback():
   assert controller.remaining_steps == 8
   assert controller.update(control, state, 2_000_000_000) == []
 
-  # No next press until the instrument confirms the five-unit step.
-  state.out.cruiseState.speedCluster = 87.0 / 3.6
+  # No next press until the instrument confirms the four-unit step.
+  state.out.cruiseState.speedCluster = 86.0 / 3.6
   state.tesla_speed_button_template_nanos = 2_000_000_000
   assert len(controller.update(control, state, 2_000_000_000)) == 1
-  assert controller.remaining_steps == 3
+  assert controller.remaining_steps == 4
   assert controller.update(control, state, 2_500_000_000) == []
 
   state.out.cruiseState.speedCluster = 88.0 / 3.6
@@ -500,8 +500,8 @@ def test_controller_does_not_accept_opposite_direction_as_step_feedback():
 
 
 
-@pytest.mark.parametrize(("delta", "expected_tick"), ((6, 5), (5, 5), (4, 1), (-4, -1), (-5, -5), (-6, -5)))
-def test_controller_uses_five_tick_when_remaining_gap_is_at_least_five(delta, expected_tick):
+@pytest.mark.parametrize(("delta", "expected_tick"), ((6, 4), (5, 4), (4, 1), (-4, -1), (-5, -4), (-6, -4)))
+def test_controller_uses_four_tick_when_remaining_gap_is_at_least_five(delta, expected_tick):
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
   state = fake_state(
     current_speed=80.0 / 3.6,
