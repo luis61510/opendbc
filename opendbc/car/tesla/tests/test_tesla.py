@@ -157,6 +157,49 @@ class TestTeslaFingerprint(unittest.TestCase):
       assert CP.radarUnavailable  # Always unavailable since no radar DBC
 
 
+class TestTeslaApStalkPreRelease(unittest.TestCase):
+  def _state(self):
+    state = CarState.__new__(CarState)
+    state.stalk_down_prev = False
+    state.last_stalk_down_ts = -10.0
+    state.ap_stalk_handoff_until = -10.0
+    state.ap_stalk_handoff_started = -10.0
+    state.ap_stalk_handoff_disengaging = False
+    return state
+
+  def test_double_down_edge_starts_release_and_inhibit_window(self):
+    state = self._state()
+    self.assertFalse(state.update_ap_stalk_handoff(1.00, 3, True, True, False))
+    self.assertFalse(state.update_ap_stalk_handoff(1.10, 0, True, True, False))
+    self.assertTrue(state.update_ap_stalk_handoff(1.30, 3, True, True, False))
+    self.assertTrue(state.ap_stalk_handoff_disengaging)
+    self.assertTrue(state.update_ap_stalk_handoff(1.40, 0, False, False, False))
+    self.assertFalse(state.ap_stalk_handoff_disengaging)
+    self.assertTrue(state.update_ap_stalk_handoff(2.00, 0, False, False, False))
+    self.assertFalse(state.update_ap_stalk_handoff(3.90, 0, False, False, False))
+
+  def test_held_down_signal_is_not_a_second_pull(self):
+    state = self._state()
+    state.update_ap_stalk_handoff(1.00, 3, True, True, False)
+    self.assertFalse(state.update_ap_stalk_handoff(1.20, 3, True, True, False))
+    self.assertFalse(state.ap_stalk_handoff_disengaging)
+
+  def test_double_pull_without_op_active_does_not_start_release(self):
+    state = self._state()
+    state.update_ap_stalk_handoff(1.00, 3, False, False, False)
+    state.update_ap_stalk_handoff(1.10, 0, False, False, False)
+    self.assertFalse(state.update_ap_stalk_handoff(1.30, 3, False, False, False))
+
+  def test_stock_ap_active_clears_pre_release_gate(self):
+    state = self._state()
+    state.update_ap_stalk_handoff(1.00, 3, True, False, False)
+    state.update_ap_stalk_handoff(1.10, 0, True, False, False)
+    self.assertTrue(state.update_ap_stalk_handoff(1.30, 3, True, False, False))
+    self.assertFalse(state.update_ap_stalk_handoff(1.35, 0, True, False, True))
+    self.assertFalse(state.ap_stalk_handoff_disengaging)
+    self.assertFalse(state.update_ap_stalk_handoff(1.40, 0, True, False, False))
+
+
 class TestTeslaLongitudinalHandoff(unittest.TestCase):
   def test_controller_reads_cruise_state_from_carstate_output(self):
     car_state = SimpleNamespace(out=SimpleNamespace(cruiseState=SimpleNamespace(enabled=True)))
