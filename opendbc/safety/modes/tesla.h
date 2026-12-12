@@ -412,9 +412,9 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
   if (msg->addr == 0x2b9U) {
     int aeb_event = msg->data[2] & 0x03U;
 
-    // AEB event 3 is reserved as an internal handoff marker. It is always
-    // consumed here and never reaches the vehicle. The first normal OP frame
-    // atomically closes OEM forwarding before it is transmitted.
+    // AEB event 3 is reserved as an internal handoff marker and is consumed
+    // here. Legacy stock-source handoffs close on the next valid OP frame;
+    // AP stalk sessions instead remain latched until Panda observes idle AP.
     if ((tesla_has_vehicle_bus || tesla_dynamic_auto_stock || tesla_ap_hybrid_handoff || tesla_ap_stalk_handoff) && (aeb_event == 3)) {
       tesla_stock_longitudinal_active = true;
       if (tesla_ap_stalk_handoff) {
