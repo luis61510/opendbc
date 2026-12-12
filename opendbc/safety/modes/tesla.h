@@ -198,8 +198,6 @@ static void tesla_ambient_rx_observer(const CANPacket_t *msg) {
             tesla_stock_longitudinal_active = false;
             tesla_ap_stalk_idle_count = 0U;
           }
-        } else if (tesla_ap_stalk_session_active) {
-          tesla_ap_stalk_idle_count = 0U;
         }
       }
     }
