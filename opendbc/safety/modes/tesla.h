@@ -52,6 +52,9 @@ static bool tesla_dynamic_auto_stock = false;
 static bool tesla_ap_hybrid_handoff = false;
 static bool tesla_ap_hybrid_lateral_handoff = false;
 static bool tesla_ap_stock_lateral_active = false;
+static bool tesla_ap_stalk_handoff = false;
+static bool tesla_ap_stalk_session_active = false;
+static uint8_t tesla_ap_stalk_idle_count = 0U;
 static bool tesla_auto_speed_limit = false;
 static bool tesla_ars408_radar = false;
 static bool tesla_speed_button_rx_template_valid = false;
@@ -94,7 +97,7 @@ static uint8_t tesla_get_counter(const CANPacket_t *msg) {
 
 static int _tesla_get_checksum_byte(const int addr) {
   int checksum_byte = -1;
-  if ((addr == 0x370) || (addr == 0x2b9) || (addr == 0x155)) {
+  if ((addr == 0x370) || (addr == 0x2b9) || (addr == 0x155) || (addr == 0x39B)) {
     // Signal: EPAS3S_sysStatusChecksum, DAS_controlChecksum, ESP_wheelRotationChecksum
     checksum_byte = 7;
   } else if (addr == 0x488) {
@@ -162,6 +165,35 @@ static int tesla_get_steer_ctrl_type(const int ctrl_type) {
 
 static void tesla_ambient_rx_observer(const CANPacket_t *msg) {
   if (!msg->extended && !msg->returned && !msg->rejected) {
+    // Observe Tesla's own AP state independently of the host process. While AP
+    // is active (or aborting), Panda owns the two-axis exclusion latch. Require
+    // two valid idle frames before releasing OEM forwarding; fault/aborted/SNA
+    // states deliberately keep the latch closed until an explicit idle state.
+    if ((GET_LEN(msg) == 8U) && (msg->bus == 2U) && (msg->addr == 0x39BU) &&
+        (tesla_get_checksum(msg) == tesla_compute_checksum(msg))) {
+      const uint8_t ap_state = msg->data[0] & 0x0FU;  // DAS_autopilotState
+      if ((ap_state >= 3U && ap_state <= 6U) || (ap_state == 8U)) {
+        if (tesla_ap_stalk_handoff) {
+          tesla_ap_stalk_session_active = true;
+          tesla_ap_stock_lateral_active = true;
+          tesla_stock_longitudinal_active = true;
+        }
+        tesla_ap_stalk_idle_count = 0U;
+      } else if (tesla_ap_stalk_session_active && (ap_state <= 2U)) {
+        if (tesla_ap_stalk_idle_count < 2U) {
+          tesla_ap_stalk_idle_count++;
+        }
+        if (tesla_ap_stalk_idle_count >= 2U) {
+          tesla_ap_stalk_session_active = false;
+          tesla_ap_stock_lateral_active = false;
+          tesla_stock_longitudinal_active = false;
+          tesla_ap_stalk_idle_count = 0U;
+        }
+      } else if (tesla_ap_stalk_session_active) {
+        tesla_ap_stalk_idle_count = 0U;
+      }
+    }
+
     if ((GET_LEN(msg) == 7U) && (msg->bus == 1U) && (msg->addr == 0x679U)) {
       for (uint8_t i = 0U; i < 7U; i++) {
         tesla_ambient_template[i] = msg->data[i];
@@ -335,11 +367,19 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
 
     // Control type 3 is reserved as an internal AP lateral handoff marker.
     // It opens OEM steering forwarding and is never transmitted to the vehicle.
-    if (tesla_ap_hybrid_lateral_handoff && (steer_control_type == 3)) {
+    if ((tesla_ap_hybrid_lateral_handoff || tesla_ap_stalk_handoff) && (steer_control_type == 3)) {
       tesla_ap_stock_lateral_active = true;
+      if (tesla_ap_stalk_handoff) {
+        tesla_ap_stalk_session_active = true;
+        tesla_stock_longitudinal_active = true;
+        tesla_ap_stalk_idle_count = 0U;
+      }
       return false;
     }
     lateral_takeover = tesla_ap_stock_lateral_active;
+    if (tesla_ap_stalk_session_active) {
+      violation = true;  // No OP steering TX while the AP stalk session owns lateral.
+    }
 
     if (steer_angle_cmd_checks_vm(desired_angle, steer_control_enabled, TESLA_STEERING_LIMITS, TESLA_STEERING_PARAMS)) {
       violation = true;
@@ -365,11 +405,19 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     // AEB event 3 is reserved as an internal handoff marker. It is always
     // consumed here and never reaches the vehicle. The first normal OP frame
     // atomically closes OEM forwarding before it is transmitted.
-    if ((tesla_has_vehicle_bus || tesla_dynamic_auto_stock || tesla_ap_hybrid_handoff) && (aeb_event == 3)) {
+    if ((tesla_has_vehicle_bus || tesla_dynamic_auto_stock || tesla_ap_hybrid_handoff || tesla_ap_stalk_handoff) && (aeb_event == 3)) {
       tesla_stock_longitudinal_active = true;
+      if (tesla_ap_stalk_handoff) {
+        tesla_ap_stalk_session_active = true;
+        tesla_ap_stock_lateral_active = true;
+        tesla_ap_stalk_idle_count = 0U;
+      }
       return false;
     }
     longitudinal_takeover = tesla_stock_longitudinal_active && (aeb_event == 0);
+    if (tesla_ap_stalk_session_active) {
+      violation = true;  // No OP longitudinal TX while the AP stalk session owns longitudinal.
+    }
 
     // No AEB events may be sent by openpilot
     if (aeb_event != 0) {
@@ -491,11 +539,13 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     tx = false;
   }
 
-  if (longitudinal_takeover && tx) {
-    tesla_stock_longitudinal_active = false;
-  }
-  if (lateral_takeover && tx) {
-    tesla_ap_stock_lateral_active = false;
+  if (!tesla_ap_stalk_session_active) {
+    if (longitudinal_takeover && tx) {
+      tesla_stock_longitudinal_active = false;
+    }
+    if (lateral_takeover && tx) {
+      tesla_ap_stock_lateral_active = false;
+    }
   }
 
   return tx;
@@ -579,6 +629,7 @@ static safety_config tesla_init(uint16_t param) {
   const uint16_t TESLA_PARAM_SP_DYNAMIC_AUTO_STOCK = 16;
   const uint16_t TESLA_PARAM_SP_AP_HYBRID_HANDOFF = 64;
   const uint16_t TESLA_PARAM_SP_AP_HYBRID_LATERAL_HANDOFF = 128;
+  const uint16_t TESLA_PARAM_SP_AP_STALK_HANDOFF = 4096;
   const uint16_t TESLA_PARAM_SP_AUTO_SPEED_LIMIT = 1024;
   const uint16_t TESLA_PARAM_SP_ARS408_RADAR = 2048;
 
@@ -595,6 +646,9 @@ static safety_config tesla_init(uint16_t param) {
   tesla_dynamic_auto_stock = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_DYNAMIC_AUTO_STOCK);
   tesla_ap_hybrid_handoff = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_AP_HYBRID_HANDOFF);
   tesla_ap_hybrid_lateral_handoff = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_AP_HYBRID_LATERAL_HANDOFF);
+  tesla_ap_stalk_handoff = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_AP_STALK_HANDOFF);
+  tesla_ap_stalk_session_active = false;
+  tesla_ap_stalk_idle_count = 0U;
   tesla_auto_speed_limit = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_AUTO_SPEED_LIMIT);
   tesla_ars408_radar = GET_FLAG(current_safety_param_sp, TESLA_PARAM_SP_ARS408_RADAR);
 
