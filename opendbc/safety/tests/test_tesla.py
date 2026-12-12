@@ -656,7 +656,7 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
     self.assertFalse(self._tx(self._long_control_msg(
       50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=4)))
-    self.assertFalse(self._tx(libsafety_py.make_CANPacket(MSG_APS_eacMonitor, 0, b"\\x00" * 3)))
+    self.assertFalse(self._tx(libsafety_py.make_CANPacket(MSG_APS_eacMonitor, 0, b"\x00" * 3)))
 
     # Two consecutive valid idle AP states release Panda's latch. Host-side
     # lockout still decides when OP may actually be re-enabled.
