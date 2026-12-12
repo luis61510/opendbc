@@ -182,22 +182,22 @@ static void tesla_ambient_rx_observer(const CANPacket_t *msg) {
         tesla_ap_status_counter_valid = true;
         const uint8_t ap_state = msg->data[0] & 0x0FU;  // DAS_autopilotState
         if ((ap_state >= 3U && ap_state <= 6U) || (ap_state == 8U)) {
-        if (tesla_ap_stalk_handoff) {
-          tesla_ap_stalk_session_active = true;
-          tesla_ap_stock_lateral_active = true;
-          tesla_stock_longitudinal_active = true;
-        }
-        tesla_ap_stalk_idle_count = 0U;
-      } else if (tesla_ap_stalk_session_active && (ap_state <= 2U)) {
-        if (tesla_ap_stalk_idle_count < 2U) {
-          tesla_ap_stalk_idle_count++;
-        }
-        if (tesla_ap_stalk_idle_count >= 2U) {
-          tesla_ap_stalk_session_active = false;
-          tesla_ap_stock_lateral_active = false;
-          tesla_stock_longitudinal_active = false;
+          if (tesla_ap_stalk_handoff) {
+            tesla_ap_stalk_session_active = true;
+            tesla_ap_stock_lateral_active = true;
+            tesla_stock_longitudinal_active = true;
+          }
           tesla_ap_stalk_idle_count = 0U;
-        }
+        } else if (tesla_ap_stalk_session_active && (ap_state <= 2U)) {
+          if (tesla_ap_stalk_idle_count < 2U) {
+            tesla_ap_stalk_idle_count++;
+          }
+          if (tesla_ap_stalk_idle_count >= 2U) {
+            tesla_ap_stalk_session_active = false;
+            tesla_ap_stock_lateral_active = false;
+            tesla_stock_longitudinal_active = false;
+            tesla_ap_stalk_idle_count = 0U;
+          }
         } else if (tesla_ap_stalk_session_active) {
           tesla_ap_stalk_idle_count = 0U;
         }
