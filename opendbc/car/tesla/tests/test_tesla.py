@@ -248,7 +248,7 @@ class TestTeslaApStalkFullOwnership(unittest.TestCase):
 
   def test_double_stalk_ap_request_takes_both_axes_even_when_op_is_off(self):
     state, ret = self._state()
-    with patch.object(dynamic_acc_debug, "log_dynamic_acc"):
+    with patch("opendbc.sunnypilot.car.tesla.carstate_ext.log_dynamic_acc"):
       active = state._update_ap_hybrid(ret, 3, 60.0, status_counter=1, lateral_control_ready=False)
 
     self.assertTrue(active)
@@ -259,7 +259,7 @@ class TestTeslaApStalkFullOwnership(unittest.TestCase):
 
   def test_stock_axes_remain_owned_until_ap_exit_is_confirmed_then_lock_out_op(self):
     state, ret = self._state()
-    with patch.object(dynamic_acc_debug, "log_dynamic_acc"):
+    with patch("opendbc.sunnypilot.car.tesla.carstate_ext.log_dynamic_acc"):
       state._update_ap_hybrid(ret, 3, 60.0, status_counter=1, lateral_control_ready=False)
       self.assertTrue(state._update_ap_hybrid(ret, 8, 60.0, status_counter=2, lateral_control_ready=False))
       self.assertTrue(state.tesla_stock_lateral_active)
