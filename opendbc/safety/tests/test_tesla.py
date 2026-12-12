@@ -656,6 +656,7 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
     self.assertFalse(self._tx(self._long_control_msg(
       50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=4)))
+    self.assertFalse(self._tx(libsafety_py.make_CANPacket(MSG_APS_eacMonitor, 0, b"\\x00" * 3)))
 
     # Two consecutive valid idle AP states release Panda's latch. Host-side
     # lockout still decides when OP may actually be re-enabled.
@@ -678,8 +679,9 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.safety.set_controls_allowed(True)
     self.safety.set_controls_allowed_lateral(True)
 
-    # AP_ACTIVE_FSD and ABORTING must both retain OEM ownership.
-    for counter, state in enumerate((6, 8)):
+    # AP_ACTIVE_FSD, ABORTING, ABORTED, FAULT and SNA all retain the
+    # ownership latch until two consecutive valid idle states are observed.
+    for counter, state in enumerate((6, 8, 9, 14, 15)):
       self.assertTrue(self._rx(self._ap_status_msg(state, counter)))
       self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
       self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
