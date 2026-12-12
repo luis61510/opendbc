@@ -471,14 +471,19 @@ def test_controller_uses_four_step_then_single_steps_from_instrument_feedback():
   assert controller.remaining_steps == 4
   assert controller.update(control, state, 2_500_000_000) == []
 
-  state.out.cruiseState.speedCluster = 88.0 / 3.6
+  state.out.cruiseState.speedCluster = 87.0 / 3.6
   state.tesla_speed_button_template_nanos = 2_500_000_000
   assert len(controller.update(control, state, 2_500_000_000)) == 1
+  assert controller.remaining_steps == 3
+
+  state.out.cruiseState.speedCluster = 88.0 / 3.6
+  state.tesla_speed_button_template_nanos = 3_000_000_000
+  assert len(controller.update(control, state, 3_000_000_000)) == 1
   assert controller.remaining_steps == 2
 
   state.out.cruiseState.speedCluster = 89.0 / 3.6
-  state.tesla_speed_button_template_nanos = 3_000_000_000
-  assert len(controller.update(control, state, 3_000_000_000)) == 1
+  state.tesla_speed_button_template_nanos = 3_500_000_000
+  assert len(controller.update(control, state, 3_500_000_000)) == 1
   assert controller.remaining_steps == 1
 
   state.out.cruiseState.speedCluster = 90.0 / 3.6
