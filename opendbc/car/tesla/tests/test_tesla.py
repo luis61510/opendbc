@@ -145,7 +145,8 @@ class TestTeslaFingerprint(unittest.TestCase):
     assert Bus.adas not in CarState.get_can_parsers(CP, CP_SP)
 
     CP_SP.flags = TeslaFlagsSP.HAS_VEHICLE_BUS
-    assert Bus.adas in CarState.get_can_parsers(CP, CP_SP)
+    vehicle_parser = CarState.get_can_parsers(CP, CP_SP)[Bus.adas]
+    assert 0x229 in vehicle_parser.message_states  # SCCM_rightStalk double-pull input
 
   def test_no_radar_car(self):
     # Model X doesn't have radar DBC defined, should always be unavailable
