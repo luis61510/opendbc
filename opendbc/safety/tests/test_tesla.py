@@ -134,6 +134,14 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     }
     return self.packer.make_can_msg_safety("DI_state", 0, values)
 
+  def _ap_status_msg(self, autopilot_state, counter=0):
+    values = {
+      "DAS_autopilotState": autopilot_state,
+      "DAS_statusCounter": counter,
+    }
+    return self.packer.make_can_msg_safety("DAS_status", 2, values)
+
+
   def _long_control_msg(self, set_speed, acc_state=0, jerk_limits=(0, 0), accel_limits=(0, 0), aeb_event=0, bus=0, counter=None):
     values = {
       "DAS_setSpeed": set_speed,
@@ -616,7 +624,8 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
 
   def test_ap_stalk_handoff_transfers_both_axes_to_oem_passthrough(self):
     flags = (TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF |
-             TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
+             TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF |
+             TeslaSafetyFlagsSP.AP_STALK_HANDOFF)
     self.addCleanup(self.safety.set_current_safety_param_sp, 0)
     self.safety.set_current_safety_param_sp(flags)
     self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
@@ -642,6 +651,38 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
     self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
 
+    # Once the stalk session owns both axes, ordinary OP commands must be
+    # rejected rather than clearing the OEM forwarding latch.
+    self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
+    self.assertFalse(self._tx(self._long_control_msg(
+      50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=4)))
+
+    # Two consecutive valid idle AP states release Panda's latch. Host-side
+    # lockout still decides when OP may actually be re-enabled.
+    self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
+    self.assertTrue(self._rx(self._ap_status_msg(2, 1)))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertTrue(self._tx(self._angle_cmd_msg(0, True)))
+    self.assertTrue(self._tx(self._long_control_msg(
+      50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=5)))
+
+  def test_ap_state_observer_blocks_both_axes_without_host_marker(self):
+    self.addCleanup(self.safety.set_current_safety_param_sp, 0)
+    self.safety.set_current_safety_param_sp(TeslaSafetyFlagsSP.AP_STALK_HANDOFF)
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
+    self.safety.init_tests()
+    self.safety.set_controls_allowed(True)
+    self.safety.set_controls_allowed_lateral(True)
+
+    # AP_ACTIVE_FSD and ABORTING must both retain OEM ownership.
+    for counter, state in enumerate((6, 8)):
+      self.assertTrue(self._rx(self._ap_status_msg(state, counter)))
+      self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+      self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+      self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
+      self.assertFalse(self._tx(self._long_control_msg(
+        50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=counter)))
 
   def test_rejected_sp_lateral_takeover_keeps_oem_forwarding_open(self):
     self.addCleanup(self.safety.set_current_safety_param_sp, 0)
