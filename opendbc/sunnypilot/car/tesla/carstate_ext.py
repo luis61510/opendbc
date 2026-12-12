@@ -805,7 +805,7 @@ class CarStateExt:
       # gating; the speed controller separately enforces template freshness.
       messages[Bus.adas] = CANParser(
         DBC[CP.carFingerprint][Bus.adas],
-        [(0x3C2, float("nan")), (0x229, 20)],  # speed wheel + SCCM_rightStalk
+        [(0x3C2, float("nan")), ("SCCM_rightStalk", 20)],  # speed wheel + right stalk
         CANBUS.vehicle,
       )
 
