@@ -92,9 +92,6 @@ static uint8_t tesla_get_counter(const CANPacket_t *msg) {
   } else if (msg->addr == 0x370U) {
     // Signal: EPAS3S_sysStatusCounter
     cnt = msg->data[6] & 0x0FU;
-  } else if (msg->addr == 0x39BU) {
-    // Signal: DAS_statusCounter
-    cnt = msg->data[6] >> 4;
   } else {
   }
   return cnt;
@@ -185,11 +182,11 @@ static void tesla_ambient_rx_observer(const CANPacket_t *msg) {
         tesla_ap_status_counter_valid = true;
         const uint8_t ap_state = msg->data[0] & 0x0FU;  // DAS_autopilotState
         if (ap_state > 2U) {
-          if (tesla_ap_stalk_handoff) {
-            tesla_ap_stalk_session_active = true;
-            tesla_ap_stock_lateral_active = true;
-            tesla_stock_longitudinal_active = true;
-          }
+          // Any non-idle state is treated as stock AP ownership, even if the
+          // host marker capability was not initialized correctly.
+          tesla_ap_stalk_session_active = true;
+          tesla_ap_stock_lateral_active = true;
+          tesla_stock_longitudinal_active = true;
           tesla_ap_stalk_idle_count = 0U;
         } else if (tesla_ap_stalk_session_active && (ap_state <= 2U)) {
           if (tesla_ap_stalk_idle_count < 2U) {
