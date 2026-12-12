@@ -92,6 +92,9 @@ static uint8_t tesla_get_counter(const CANPacket_t *msg) {
   } else if (msg->addr == 0x370U) {
     // Signal: EPAS3S_sysStatusCounter
     cnt = msg->data[6] & 0x0FU;
+  } else if (msg->addr == 0x39BU) {
+    // Signal: DAS_statusCounter
+    cnt = msg->data[6] >> 4;
   } else {
   }
   return cnt;
@@ -100,7 +103,7 @@ static uint8_t tesla_get_counter(const CANPacket_t *msg) {
 static int _tesla_get_checksum_byte(const int addr) {
   int checksum_byte = -1;
   if ((addr == 0x370) || (addr == 0x2b9) || (addr == 0x155) || (addr == 0x39B)) {
-    // Signal: EPAS3S_sysStatusChecksum, DAS_controlChecksum, ESP_wheelRotationChecksum
+    // Signal: EPAS3S_sysStatusChecksum, DAS_controlChecksum, ESP_wheelRotationChecksum, DAS_statusChecksum
     checksum_byte = 7;
   } else if (addr == 0x488) {
     // Signal: DAS_steeringControlChecksum
