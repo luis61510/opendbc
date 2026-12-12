@@ -707,6 +707,10 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     self.safety.set_controls_allowed(True)
     self.safety.set_controls_allowed_lateral(True)
 
+    # Startup is fail-closed until two sequential idle AP states are observed.
+    self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
+    self.assertTrue(self._rx(self._ap_status_msg(2, 1)))
+
     stock_steer = self._angle_cmd_msg(0, True, bus=2)
     stock_long = self._long_control_msg(50, acc_state=self.acc_states["ACC_ON"],
                                          accel_limits=(0, 0), bus=2, counter=3)
@@ -734,16 +738,16 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
 
     # Two consecutive valid idle AP states release Panda's latch. Host-side
     # lockout still decides when OP may actually be re-enabled.
-    self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
+    self.assertTrue(self._rx(self._ap_status_msg(2, 2)))
     # A repeated counter, a counter jump, and a bad checksum cannot count as
     # the second idle confirmation.
-    self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
-    self.assertTrue(self._rx(self._ap_status_msg(2, 10)))
-    bad_checksum = self._ap_status_msg(2, 1)
+    self.assertTrue(self._rx(self._ap_status_msg(2, 2)))
+    self.assertTrue(self._rx(self._ap_status_msg(2, 12)))
+    bad_checksum = self._ap_status_msg(2, 3)
     bad_checksum[0].data[7] ^= 0xFF
     self.assertTrue(self._rx(bad_checksum))
     self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
-    self.assertTrue(self._rx(self._ap_status_msg(2, 1)))
+    self.assertTrue(self._rx(self._ap_status_msg(2, 3)))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
     self.assertTrue(self._tx(self._angle_cmd_msg(0, True)))
