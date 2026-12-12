@@ -170,10 +170,10 @@ static int tesla_get_steer_ctrl_type(const int ctrl_type) {
 
 static void tesla_ambient_rx_observer(const CANPacket_t *msg) {
   if (!msg->extended && !msg->returned && !msg->rejected) {
-    // Observe Tesla's own AP state independently of the host process. While AP
-    // is active (or aborting), Panda owns the two-axis exclusion latch. Require
-    // two valid idle frames before releasing OEM forwarding; fault/aborted/SNA
-    // states deliberately keep the latch closed until an explicit idle state.
+    // Observe Tesla's own AP state independently of the host process. Every
+    // non-idle state (including aborting, aborted, fault, SNA, and reserved
+    // values) keeps Panda's two-axis exclusion latch closed. Require two
+    // sequential, checksum-valid idle frames before releasing OEM forwarding.
     if ((GET_LEN(msg) == 8U) && (msg->bus == 2U) && (msg->addr == 0x39BU) &&
         (tesla_get_checksum(msg) == tesla_compute_checksum(msg))) {
       const uint8_t counter = msg->data[6] >> 4;  // DAS_statusCounter
@@ -184,7 +184,7 @@ static void tesla_ambient_rx_observer(const CANPacket_t *msg) {
         tesla_ap_status_counter = counter;
         tesla_ap_status_counter_valid = true;
         const uint8_t ap_state = msg->data[0] & 0x0FU;  // DAS_autopilotState
-        if ((ap_state >= 3U && ap_state <= 6U) || (ap_state == 8U)) {
+        if (ap_state > 2U) {
           if (tesla_ap_stalk_handoff) {
             tesla_ap_stalk_session_active = true;
             tesla_ap_stock_lateral_active = true;
