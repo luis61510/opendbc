@@ -208,7 +208,7 @@ class TestTeslaApStalkPreRelease(unittest.TestCase):
     self.assertFalse(state.update_ap_stalk_handoff(1.40, 0, True, False, False))
 
 
-
+class TestTeslaApStalkSafetyFlags(unittest.TestCase):
   def test_ap_stalk_handoff_flags_are_enabled_without_ap_hybrid_setting(self):
     cp = SimpleNamespace(brand="tesla", openpilotLongitudinalControl=True)
     cp_sp = SimpleNamespace(flags=TeslaFlagsSP.HAS_VEHICLE_BUS, safetyParam=0)
