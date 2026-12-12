@@ -88,6 +88,7 @@ def setup_interfaces(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
   _initialize_coop_steering(CP, CP_SP, params_dict)
   _initialize_tesla_mads_screen_button(CP, CP_SP, params_dict)
   _initialize_tesla_dynamic_auto_stock(CP, CP_SP, params_dict)
+  _initialize_tesla_ap_stalk_handoff(CP, CP_SP)
   _initialize_tesla_ap_hybrid(CP, CP_SP, params_dict)
   _initialize_tesla_auto_speed_limit(CP, CP_SP, params_dict)
   _initialize_tesla_radar_backend(CP, CP_SP, params_dict)
@@ -139,6 +140,14 @@ def _initialize_tesla_dynamic_auto_stock(CP: structs.CarParams, CP_SP: structs.C
     if dynamic_auto_stock:
       CP_SP.flags |= TeslaFlagsSP.DYNAMIC_AUTO_STOCK.value
       CP_SP.safetyParam |= TeslaSafetyFlagsSP.DYNAMIC_AUTO_STOCK
+
+
+def _initialize_tesla_ap_stalk_handoff(CP: structs.CarParams, CP_SP: structs.CarParamsSP) -> None:
+  # AP stalk takeover uses a dedicated safety capability and does not depend on
+  # the optional vehicle-bus harness or the AP Hybrid feature setting.
+  # Panda independently observes DAS_status before releasing two-axis ownership.
+  if CP.brand == 'tesla':
+    CP_SP.safetyParam |= TeslaSafetyFlagsSP.AP_STALK_HANDOFF
 
 
 def _initialize_tesla_ap_hybrid(CP: structs.CarParams, CP_SP: structs.CarParamsSP,

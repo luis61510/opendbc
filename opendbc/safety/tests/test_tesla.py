@@ -134,6 +134,14 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     }
     return self.packer.make_can_msg_safety("DI_state", 0, values)
 
+  def _ap_status_msg(self, autopilot_state, counter=0):
+    values = {
+      "DAS_autopilotState": autopilot_state,
+      "DAS_statusCounter": counter,
+    }
+    return self.packer.make_can_msg_safety("DAS_status", 2, values)
+
+
   def _long_control_msg(self, set_speed, acc_state=0, jerk_limits=(0, 0), accel_limits=(0, 0), aeb_event=0, bus=0, counter=None):
     values = {
       "DAS_setSpeed": set_speed,
@@ -147,6 +155,10 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     if counter is not None:
       values["DAS_controlCounter"] = counter
     return self.packer.make_can_msg_safety("DAS_control", bus, values)
+
+  @staticmethod
+  def _ambient_msg(data, bus=CANBUS.vehicle):
+    return libsafety_py.make_CANPacket(0x679, bus, bytes(data))
 
   @staticmethod
   def _speed_wheel_msg(right_ticks=0, data=OBSERVED_SPEED_WHEEL_IDLE):
@@ -532,6 +544,90 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
   RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control)}
   FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control]}
 
+  def test_tesla_rx_check_configuration_matrix(self):
+    self.addCleanup(self.safety.set_current_safety_param_sp, 0)
+    configurations = (
+      0,
+      TeslaSafetyFlagsSP.HAS_VEHICLE_BUS,
+      TeslaSafetyFlagsSP.AUTO_SPEED_LIMIT,
+      TeslaSafetyFlagsSP.HAS_VEHICLE_BUS | TeslaSafetyFlagsSP.AUTO_SPEED_LIMIT,
+    )
+    for flags in configurations:
+      with self.subTest(flags=flags):
+        self.safety.set_current_safety_param_sp(flags)
+        self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
+        self.safety.init_tests()
+
+  def _enable_ambient_lighting(self, enabled=True):
+    self.addCleanup(self.safety.set_current_safety_param_sp, 0)
+    flags = TeslaSafetyFlagsSP.HAS_VEHICLE_BUS if enabled else 0
+    self.safety.set_current_safety_param_sp(flags)
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
+    self.safety.init_tests()
+
+  def test_ambient_lighting_validates_template_color_target_and_rate(self):
+    self._enable_ambient_lighting()
+    template = [0x00, 0x00, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    valid_alert = [0x02, 0xFF, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    self.safety.set_timer(0)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.assertTrue(self._tx(self._ambient_msg(valid_alert)))
+
+    self.safety.set_timer(79999)
+    self.assertFalse(self._tx(self._ambient_msg(valid_alert)))
+    self.safety.set_timer(80000)
+    self.assertTrue(self._tx(self._ambient_msg(valid_alert)))
+
+    # Every requested field is constrained to the captured OEM template and
+    # the fixed alert palette.
+    invalid_alerts = []
+    wrong_target = valid_alert.copy()
+    wrong_target[5] = 0x00
+    invalid_alerts.append(wrong_target)
+    wrong_color = valid_alert.copy()
+    wrong_color[1] = 0x00
+    invalid_alerts.append(wrong_color)
+    wrong_template_bits = valid_alert.copy()
+    wrong_template_bits[0] = 0x03
+    invalid_alerts.append(wrong_template_bits)
+    too_bright = valid_alert.copy()
+    too_bright[4] = 0xE5
+    invalid_alerts.append(too_bright)
+    for index, alert in enumerate(invalid_alerts):
+      self.safety.set_timer(160000 + index * 80000)
+      self.assertFalse(self._tx(self._ambient_msg(alert)))
+
+  def test_ambient_lighting_requires_vehicle_bus_and_fresh_template(self):
+    template = [0x00, 0x00, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    valid_alert = [0x02, 0xFF, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+
+    self._enable_ambient_lighting(enabled=False)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.assertFalse(self._tx(self._ambient_msg(valid_alert)))
+
+    self._enable_ambient_lighting(enabled=True)
+    self.safety.set_timer(0)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.safety.set_timer(1000001)
+    self.assertFalse(self._tx(self._ambient_msg(valid_alert)))
+
+  def test_ambient_lighting_enforces_session_frame_cap(self):
+    self._enable_ambient_lighting()
+    template = [0x00, 0x00, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    valid_alert = [0x02, 0xFF, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    self.safety.set_timer(0)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.assertTrue(self._tx(self._ambient_msg(valid_alert)))
+
+    # Keep the template fresh while staying below the one-second session reset.
+    for frame in range(1, 150):
+      self.safety.set_timer(frame * 80000)
+      self.assertTrue(self._rx(self._ambient_msg(template)))
+      self.assertTrue(self._tx(self._ambient_msg(valid_alert)))
+    self.safety.set_timer(150 * 80000)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.assertFalse(self._tx(self._ambient_msg(valid_alert)))
+
   def test_four_finger_requires_python_handoff_decision(self):
     self.addCleanup(self.safety.set_current_safety_param_sp, 0)
     self.safety.set_current_safety_param_sp(TeslaSafetyFlagsSP.HAS_VEHICLE_BUS)
@@ -613,6 +709,87 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     sp_takeover = self._angle_cmd_msg(0, True, bus=0)
     self.assertTrue(self._tx(sp_takeover))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+
+  def test_ap_stalk_handoff_transfers_both_axes_to_oem_passthrough(self):
+    flags = (TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF |
+             TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF |
+             TeslaSafetyFlagsSP.AP_STALK_HANDOFF)
+    self.addCleanup(self.safety.set_current_safety_param_sp, 0)
+    self.safety.set_current_safety_param_sp(flags)
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
+    self.safety.init_tests()
+    self.safety.set_controls_allowed(True)
+    self.safety.set_controls_allowed_lateral(True)
+
+    # Startup is fail-closed until two sequential idle AP states are observed.
+    self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
+    self.assertFalse(self._tx(self._long_control_msg(
+      50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=2)))
+    self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
+    self.assertTrue(self._rx(self._ap_status_msg(2, 1)))
+
+    stock_steer = self._angle_cmd_msg(0, True, bus=2)
+    stock_long = self._long_control_msg(50, acc_state=self.acc_states["ACC_ON"],
+                                         accel_limits=(0, 0), bus=2, counter=3)
+    steer_handoff = self._angle_cmd_msg(0, 3, bus=0)
+    long_handoff = self._long_control_msg(50, acc_state=self.acc_states["ACC_ON"],
+                                          accel_limits=(0, 0), aeb_event=3, bus=0, counter=3)
+
+    self.assertTrue(self._rx(stock_steer))
+    self.assertTrue(self._rx(stock_long))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+
+    # Panda consumes both internal markers; neither marker reaches the car.
+    self.assertFalse(self._tx(steer_handoff))
+    self.assertFalse(self._tx(long_handoff))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+
+    # Once the stalk session owns both axes, ordinary OP commands must be
+    # rejected rather than clearing the OEM forwarding latch.
+    self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
+    self.assertFalse(self._tx(self._long_control_msg(
+      50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=4)))
+    self.assertFalse(self._tx(libsafety_py.make_CANPacket(MSG_APS_eacMonitor, 0, b"\x00" * 3)))
+
+    # Two consecutive valid idle AP states release Panda's latch. Host-side
+    # lockout still decides when OP may actually be re-enabled.
+    self.assertTrue(self._rx(self._ap_status_msg(1, 2)))
+    # A repeated counter, a counter jump, and a bad checksum cannot count as
+    # the second idle confirmation.
+    self.assertTrue(self._rx(self._ap_status_msg(1, 2)))
+    self.assertTrue(self._rx(self._ap_status_msg(1, 12)))
+    bad_checksum = self._ap_status_msg(1, 3)
+    bad_checksum[0].data[7] ^= 0xFF
+    self.assertTrue(self._rx(bad_checksum))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertTrue(self._rx(self._ap_status_msg(0, 3)))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+    self.assertTrue(self._tx(self._angle_cmd_msg(0, True)))
+    self.assertTrue(self._tx(self._long_control_msg(
+      50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=5)))
+
+  def test_ap_state_observer_blocks_both_axes_without_host_marker(self):
+    self.addCleanup(self.safety.set_current_safety_param_sp, 0)
+    # AP status observation remains a safety backstop even if the optional
+    # internal marker capability bit was not transferred to Panda.
+    self.safety.set_current_safety_param_sp(0)
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
+    self.safety.init_tests()
+    self.safety.set_controls_allowed(True)
+    self.safety.set_controls_allowed_lateral(True)
+
+    # AP_ACTIVE_FSD, ABORTING, ABORTED, FAULT and SNA all retain the
+    # ownership latch until two consecutive valid idle states are observed.
+    for counter, state in enumerate((3, 6, 7, 8, 9, 14, 15)):
+      self.assertTrue(self._rx(self._ap_status_msg(state, counter)))
+      self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+      self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_Control))
+      self.assertFalse(self._tx(self._angle_cmd_msg(0, True)))
+      self.assertFalse(self._tx(self._long_control_msg(
+        50, acc_state=self.acc_states["ACC_ON"], accel_limits=(0, 0), counter=counter)))
 
   def test_rejected_sp_lateral_takeover_keeps_oem_forwarding_open(self):
     self.addCleanup(self.safety.set_current_safety_param_sp, 0)

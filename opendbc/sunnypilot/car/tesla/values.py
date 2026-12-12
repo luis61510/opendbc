@@ -45,3 +45,4 @@ class TeslaSafetyFlagsSP:
   SPEED_BUTTON_VALIDATION = 512  # Retired compatibility bit; ignored by safety.
   AUTO_SPEED_LIMIT = 1024
   ARS408_RADAR = 2048
+  AP_STALK_HANDOFF = 4096
