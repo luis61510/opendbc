@@ -226,12 +226,13 @@ class TestTeslaApStalkPreRelease(unittest.TestCase):
 class TestTeslaApStalkSafetyFlags(unittest.TestCase):
   def test_ap_stalk_handoff_flags_are_enabled_without_ap_hybrid_setting(self):
     cp = SimpleNamespace(brand="tesla", openpilotLongitudinalControl=True)
-    cp_sp = SimpleNamespace(flags=TeslaFlagsSP.HAS_VEHICLE_BUS, safetyParam=0)
+    cp_sp = SimpleNamespace(flags=0, safetyParam=0)
 
     _initialize_tesla_ap_stalk_handoff(cp, cp_sp)
 
-    self.assertTrue(cp_sp.safetyParam & TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF)
-    self.assertTrue(cp_sp.safetyParam & TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
+    self.assertTrue(cp_sp.safetyParam & TeslaSafetyFlagsSP.AP_STALK_HANDOFF)
+    self.assertFalse(cp_sp.safetyParam & TeslaSafetyFlagsSP.AP_HYBRID_HANDOFF)
+    self.assertFalse(cp_sp.safetyParam & TeslaSafetyFlagsSP.AP_HYBRID_LATERAL_HANDOFF)
     self.assertFalse(cp_sp.flags & TeslaFlagsSP.AP_HYBRID)
 
 
