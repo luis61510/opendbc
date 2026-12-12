@@ -93,7 +93,9 @@ class CarController(CarControllerBase):
     if stock_lateral:
       self.steering_angle_sent = CS.out.steeringAngleDeg
 
-    if self.frame % 10 == 0:
+    # APS_eacMonitor is an OP lateral-permission message. Do not keep
+    # transmitting it after the OEM AP has taken lateral ownership.
+    if self.frame % 10 == 0 and not stock_lateral:
       can_sends.append(self.tesla_can.create_steering_allowed())
 
     # Longitudinal control
