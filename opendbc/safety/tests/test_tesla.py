@@ -544,6 +544,20 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
   RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control)}
   FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control]}
 
+  def test_tesla_rx_check_configuration_matrix(self):
+    self.addCleanup(self.safety.set_current_safety_param_sp, 0)
+    configurations = (
+      0,
+      TeslaSafetyFlagsSP.HAS_VEHICLE_BUS,
+      TeslaSafetyFlagsSP.AUTO_SPEED_LIMIT,
+      TeslaSafetyFlagsSP.HAS_VEHICLE_BUS | TeslaSafetyFlagsSP.AUTO_SPEED_LIMIT,
+    )
+    for flags in configurations:
+      with self.subTest(flags=flags):
+        self.safety.set_current_safety_param_sp(flags)
+        self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
+        self.safety.init_tests()
+
   def _enable_ambient_lighting(self, enabled=True):
     self.addCleanup(self.safety.set_current_safety_param_sp, 0)
     flags = TeslaSafetyFlagsSP.HAS_VEHICLE_BUS if enabled else 0
