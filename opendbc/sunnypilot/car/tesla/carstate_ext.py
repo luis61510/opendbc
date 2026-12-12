@@ -433,7 +433,8 @@ class CarStateExt:
 
     if self.tesla_ap_hybrid_active and autopilot_state in (0, 1, 2) and self._ap_lane_change_hold_active(ret):
       self._ap_hybrid_exit_samples = 0
-      self.tesla_stock_lateral_active = False
+      if not getattr(self, "ap_stalk_takeover_active", False):
+        self.tesla_stock_lateral_active = False
       self._ap_lateral_resume_frames = 0
       if not self._ap_lane_change_hold_logged:
         self._log_dynamic_state("ap_lane_change_hold", ret, speed_kph, autopilot_state=autopilot_state)
