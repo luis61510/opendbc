@@ -157,6 +157,10 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     return self.packer.make_can_msg_safety("DAS_control", bus, values)
 
   @staticmethod
+  def _ambient_msg(data, bus=CANBUS.vehicle):
+    return libsafety_py.make_CANPacket(0x679, bus, bytes(data))
+
+  @staticmethod
   def _speed_wheel_msg(right_ticks=0, data=OBSERVED_SPEED_WHEEL_IDLE):
     payload = bytearray(data)
     payload[3] = (payload[3] & 0xC0) | (right_ticks & 0x3F)
@@ -539,6 +543,76 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
 
   RELAY_MALFUNCTION_ADDRS = {0: (MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control)}
   FWD_BLACKLISTED_ADDRS = {2: [MSG_DAS_steeringControl, MSG_APS_eacMonitor, MSG_DAS_Control]}
+
+  def _enable_ambient_lighting(self, enabled=True):
+    self.addCleanup(self.safety.set_current_safety_param_sp, 0)
+    flags = TeslaSafetyFlagsSP.HAS_VEHICLE_BUS if enabled else 0
+    self.safety.set_current_safety_param_sp(flags)
+    self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
+    self.safety.init_tests()
+
+  def test_ambient_lighting_validates_template_color_target_and_rate(self):
+    self._enable_ambient_lighting()
+    template = [0x00, 0x00, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    valid_alert = [0x02, 0xFF, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    self.safety.set_timer(0)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.assertTrue(self._tx(self._ambient_msg(valid_alert)))
+
+    self.safety.set_timer(79999)
+    self.assertFalse(self._tx(self._ambient_msg(valid_alert)))
+    self.safety.set_timer(80000)
+    self.assertTrue(self._tx(self._ambient_msg(valid_alert)))
+
+    # Every requested field is constrained to the captured OEM template and
+    # the fixed alert palette.
+    invalid_alerts = []
+    wrong_target = valid_alert.copy()
+    wrong_target[5] = 0x00
+    invalid_alerts.append(wrong_target)
+    wrong_color = valid_alert.copy()
+    wrong_color[1] = 0x00
+    invalid_alerts.append(wrong_color)
+    wrong_template_bits = valid_alert.copy()
+    wrong_template_bits[0] = 0x03
+    invalid_alerts.append(wrong_template_bits)
+    too_bright = valid_alert.copy()
+    too_bright[4] = 0xE5
+    invalid_alerts.append(too_bright)
+    for alert in invalid_alerts:
+      self.safety.set_timer(self.safety.get_timer() + 80000)
+      self.assertFalse(self._tx(self._ambient_msg(alert)))
+
+  def test_ambient_lighting_requires_vehicle_bus_and_fresh_template(self):
+    template = [0x00, 0x00, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    valid_alert = [0x02, 0xFF, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+
+    self._enable_ambient_lighting(enabled=False)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.assertFalse(self._tx(self._ambient_msg(valid_alert)))
+
+    self._enable_ambient_lighting(enabled=True)
+    self.safety.set_timer(0)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.safety.set_timer(1000001)
+    self.assertFalse(self._tx(self._ambient_msg(valid_alert)))
+
+  def test_ambient_lighting_enforces_session_frame_cap(self):
+    self._enable_ambient_lighting()
+    template = [0x00, 0x00, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    valid_alert = [0x02, 0xFF, 0x00, 0x00, 0xB2, 0xAE, 0x20]
+    self.safety.set_timer(0)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.assertTrue(self._tx(self._ambient_msg(valid_alert)))
+
+    # Keep the template fresh while staying below the one-second session reset.
+    for frame in range(1, 150):
+      self.safety.set_timer(frame * 80000)
+      self.assertTrue(self._rx(self._ambient_msg(template)))
+      self.assertTrue(self._tx(self._ambient_msg(valid_alert)))
+    self.safety.set_timer(150 * 80000)
+    self.assertTrue(self._rx(self._ambient_msg(template)))
+    self.assertFalse(self._tx(self._ambient_msg(valid_alert)))
 
   def test_four_finger_requires_python_handoff_decision(self):
     self.addCleanup(self.safety.set_current_safety_param_sp, 0)
