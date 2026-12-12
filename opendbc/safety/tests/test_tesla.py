@@ -661,8 +661,13 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     # Two consecutive valid idle AP states release Panda's latch. Host-side
     # lockout still decides when OP may actually be re-enabled.
     self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
-    # A repeated/stale counter must not count as a second idle confirmation.
+    # A repeated counter, a counter jump, and a bad checksum cannot count as
+    # the second idle confirmation.
     self.assertTrue(self._rx(self._ap_status_msg(2, 0)))
+    self.assertTrue(self._rx(self._ap_status_msg(2, 10)))
+    bad_checksum = self._ap_status_msg(2, 1)
+    bad_checksum[0].data[7] ^= 0xFF
+    self.assertTrue(self._rx(bad_checksum))
     self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
     self.assertTrue(self._rx(self._ap_status_msg(2, 1)))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
@@ -673,7 +678,9 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
 
   def test_ap_state_observer_blocks_both_axes_without_host_marker(self):
     self.addCleanup(self.safety.set_current_safety_param_sp, 0)
-    self.safety.set_current_safety_param_sp(TeslaSafetyFlagsSP.AP_STALK_HANDOFF)
+    # AP status observation remains a safety backstop even if the optional
+    # internal marker capability bit was not transferred to Panda.
+    self.safety.set_current_safety_param_sp(0)
     self.safety.set_safety_hooks(CarParams.SafetyModel.tesla, self.SAFETY_PARAM)
     self.safety.init_tests()
     self.safety.set_controls_allowed(True)
