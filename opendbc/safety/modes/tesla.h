@@ -275,7 +275,7 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
                             (cruise_state == 4) ||  // OVERRIDE
                             (cruise_state == 6) ||  // PRE_FAULT
                             (cruise_state == 7);    // PRE_CANCEL
-      cruise_engaged = cruise_engaged && !tesla_summon;
+      cruise_engaged = cruise_engaged && !tesla_summon && !tesla_stock_in_control();
 
       pcm_cruise_check(cruise_engaged);
     }
@@ -320,7 +320,7 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
 
     // DAS_steeringControl: any stock steering request yields ownership.
     if (msg->addr == 0x488U) {
-      int steering_control_type = msg->data[2] >> 6;
+      int steering_control_type = msg->data[2] >> 5;
       bool tesla_stock_steering_control_now = steering_control_type != 0;
       tesla_stock_lkas = tesla_stock_steering_control_now;
       tesla_stock_lkas_prev = tesla_stock_steering_control_now;
@@ -379,7 +379,7 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     // We use 1/10 deg as a unit here
     int raw_angle_can = ((msg->data[0] & 0x7FU) << 8) | msg->data[1];
     int desired_angle = raw_angle_can - 16384;
-    int steer_control_type = msg->data[2] >> 6;
+    int steer_control_type = msg->data[2] >> 5;
     const int angle_ctrl_type = tesla_get_steer_ctrl_type(1);
     const int lkas_ctrl_type = tesla_get_steer_ctrl_type(2);
     bool steer_control_enabled = (steer_control_type == angle_ctrl_type) ||  // ANGLE_CONTROL
