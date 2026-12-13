@@ -471,18 +471,22 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
       if ((raw_accel_max != TESLA_LONG_LIMITS.inactive_accel) || (raw_accel_min != TESLA_LONG_LIMITS.inactive_accel)) {
         violation = true;
       }
-      const bool zero_actuation = (raw_accel_min == TESLA_LONG_LIMITS.inactive_accel) &&
-        (raw_accel_max == TESLA_LONG_LIMITS.inactive_accel);
-      const bool standby_ok = (acc_state == 4) && zero_actuation && tesla_stock_acc_off && !controls_allowed;
-      if (tesla_longitudinal && (acc_state != 13) && !tesla_is_op_owned() && !controls_allowed && !standby_ok) violation = true;
-      if (!violation && standby_ok) {
-        tesla_op_long_standby = true;
-        tesla_last_op_long_standby_ts = microsecond_timer_get();
-      } else if (!violation && (acc_state != 13) && controls_allowed) {
-        tesla_op_owned = true;
-        tesla_last_op_tx_ts = microsecond_timer_get();
-        tesla_op_long_standby = false;
-      }
+    }
+
+    // Scheme A low-speed standby and longitudinal ownership lease.
+    const bool zero_actuation = (raw_accel_min == TESLA_LONG_LIMITS.inactive_accel) &&
+      (raw_accel_max == TESLA_LONG_LIMITS.inactive_accel);
+    const bool standby_ok = tesla_longitudinal && (acc_state == 4) && zero_actuation &&
+      tesla_stock_acc_off && !controls_allowed && !tesla_stock_in_control();
+    if (tesla_longitudinal && (acc_state != 13) && !tesla_is_op_owned() &&
+        !controls_allowed && !standby_ok) violation = true;
+    if (!violation && standby_ok) {
+      tesla_op_long_standby = true;
+      tesla_last_op_long_standby_ts = microsecond_timer_get();
+    } else if (!violation && tesla_longitudinal && (acc_state != 13) && controls_allowed) {
+      tesla_op_owned = true;
+      tesla_last_op_tx_ts = microsecond_timer_get();
+      tesla_op_long_standby = false;
     }
   }
 
@@ -703,16 +707,19 @@ static safety_config tesla_init(uint16_t param) {
 
   static RxCheck tesla_model3_y_vehicle_bus_rx_checks[] = {
     TESLA_COMMON_RX_CHECKS
+    TESLA_EAP_STATUS_RX_CHECK
     TESLA_VEHICLE_BUS_ADDR_CHECK
   };
 
   static RxCheck tesla_model3_y_speed_button_rx_checks[] = {
     TESLA_COMMON_RX_CHECKS
+    TESLA_EAP_STATUS_RX_CHECK
     TESLA_SPEED_BUTTON_RX_CHECK
   };
 
   static RxCheck tesla_model3_y_vehicle_bus_speed_button_rx_checks[] = {
     TESLA_COMMON_RX_CHECKS
+    TESLA_EAP_STATUS_RX_CHECK
     TESLA_VEHICLE_BUS_ADDR_CHECK
     TESLA_SPEED_BUTTON_RX_CHECK
   };
