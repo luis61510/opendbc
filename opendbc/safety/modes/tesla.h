@@ -24,6 +24,20 @@ static bool tesla_longitudinal = false;
 static bool tesla_fsd_14 = false;
 static bool tesla_stock_aeb = false;
 
+// 83066 EAP/OP coexistence state (Scheme A). Kept Tesla-mode local because this
+// OpenDBC revision uses mode-local safety state rather than the newer SafetyState struct.
+// STOCK_OWNED is represented by tesla_op_owned == false.
+static bool tesla_stock_lkas = false;
+static bool tesla_stock_lkas_prev = false;
+static bool tesla_stock_ap_active = false;
+static bool tesla_autopark = false;
+static bool tesla_autopark_prev = false;
+static bool tesla_stock_acc_off = false;
+static bool tesla_op_owned = false;
+static uint32_t tesla_last_op_tx_ts = 0U;
+static bool tesla_op_long_standby = false;
+static uint32_t tesla_last_op_long_standby_ts = 0U;
+
 // Only rising edges while controls are not allowed are considered for these systems:
 
 // Car-initiated steering outside of autopilot:
@@ -605,6 +619,16 @@ static safety_config tesla_init(uint16_t param) {
   tesla_ambient_session_ts = 0U;
   tesla_ambient_session_count = 0U;
   tesla_stock_aeb = false;
+  tesla_stock_lkas = false;
+  tesla_stock_lkas_prev = false;
+  tesla_stock_ap_active = false;
+  tesla_autopark = false;
+  tesla_autopark_prev = false;
+  tesla_stock_acc_off = false;
+  tesla_op_owned = false;
+  tesla_last_op_tx_ts = 0U;
+  tesla_op_long_standby = false;
+  tesla_last_op_long_standby_ts = 0U;
   tesla_stock_steering_control = false;
   tesla_stock_steering_control_prev = false;
   tesla_stock_longitudinal_active = false;
