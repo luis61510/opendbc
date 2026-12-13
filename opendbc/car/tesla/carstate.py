@@ -46,10 +46,13 @@ class CarState(CarStateBase, CarStateExt):
     self.eap_exit_cancel_tacc = False
     self.stock_acc_off = False
     self.stalk_down_prev = False
+    self.stalk_up_prev = False
+    self.stalk_up_mads_exit = False
     self.last_stalk_down_ts = -10.0
     self.eap_handoff_until = -10.0
     self.eap_handoff_disengaging = False
     self.tlssc_last_write = -1.0
+    self.tlssc_last_payload = None
 
   def update_autopark_state(self, autopark_state: str, cruise_enabled: bool):
     autopark_now = autopark_state in ("STARTED", "ACTIVE", "COMPLETE", "PAUSED", "RESUMED", "SELFPARK_STARTED")
@@ -230,9 +233,12 @@ class CarState(CarStateBase, CarStateExt):
     # Seatbelt
     ret.seatbeltUnlatched = cp_party.vl["UI_warning"]["buckleStatus"] != 1
 
-    # Blindspot
-    ret.leftBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearLeft"] != 0
-    ret.rightBlindspot = cp_ap_party.vl["DAS_status"]["DAS_blindSpotRearRight"] != 0
+    # Blindspot + side collision warning (exclude 3=SNA; do NOT use DAS_sideCollisionAvoid which is 2=standby on 2023 HW3)
+    das_status = cp_ap_party.vl["DAS_status"]
+    side_warn = int(das_status["DAS_sideCollisionWarning"])
+    ret.leftBlindspot = (int(das_status["DAS_blindSpotRearLeft"]) in (1, 2)) or (side_warn in (1, 3))
+    ret.rightBlindspot = (int(das_status["DAS_blindSpotRearRight"]) in (1, 2)) or (side_warn in (2, 3))
+    ret.stockFcw = int(das_status["DAS_forwardCollisionWarning"]) == 1
 
     # AEB
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1
@@ -252,29 +258,45 @@ class CarState(CarStateBase, CarStateExt):
 
     CarStateExt.update(self, ret, ret_sp, can_parsers)
 
+    # Pushing right stalk UP (UP_1/UP_2) exits MADS lateral immediately via ButtonType.lkas
+    # in both 全控 (alongside DI cruise cancel) and 混控 (pure MADS).
+    # Never emits on stalk-up when OP steering is inactive, so stalk-up can never accidentally turn MADS ON.
+    if self.coexist:
+      _stalk_up = stalk_status in (1, 2)
+      _stalk_up_events = []
+      if _stalk_up and not self.stalk_up_prev and op_steering_active and not stock_active:
+        self.stalk_up_mads_exit = True
+        _stalk_up_events.append(structs.CarState.ButtonEvent(pressed=True, type=ButtonType.lkas))
+      elif not _stalk_up and self.stalk_up_mads_exit:
+        self.stalk_up_mads_exit = False
+        _stalk_up_events.append(structs.CarState.ButtonEvent(pressed=False, type=ButtonType.lkas))
+      self.stalk_up_prev = _stalk_up
+      if _stalk_up_events:
+        ret.buttonEvents = [*ret.buttonEvents, *_stalk_up_events]
+
     # Publish live Tesla 0x25D TLSSC + 0x238 road environment state to /dev/shm at 20Hz for longitudinal_planner
     now_tlssc = time.monotonic()
     if now_tlssc - self.tlssc_last_write >= 0.05:
       self.tlssc_last_write = now_tlssc
       try:
         das_road = cp_ap_party.vl["DAS_road"]
-        if 0x25d in cp_ap_party.message_states:
-          cp_ap_party.message_states[0x25d].ignore_alive = True
         veh = can_parsers.get(Bus.adas)
         if veh is not None:
           map_data = veh.vl["UI_driverAssistMapData"]
-          if 0x238 in veh.message_states:
-            veh.message_states[0x238].ignore_alive = True
+          map_ts = veh.ts_nanos["UI_driverAssistMapData"]["UI_controlledAccess"] * 1e-9
           ctrl_access = int(map_data["UI_controlledAccess"])
           road_class = int(map_data["UI_roadClass"])
         else:
+          map_ts = 0.0
           ctrl_access = 0
           road_class = 0
         payload = {
-          "ts": now_tlssc,
+          "ts": cp_ap_party.ts_nanos["DAS_road"]["DAS_stopLineDist"] * 1e-9,
+          "map_ts": map_ts,
           "sm": int(das_road["DAS_tcStateMachine"]),
           "ctype": int(das_road["DAS_tcControlType"]),
-          "dist": int(round(das_road["DAS_stopLineDist"] * 2.0)),
+          # Vehicle logs on the supported HW3 Model Y match 1 m/count, while the DBC decodes 0.5 m/count.
+          "dist": das_road["DAS_stopLineDist"] * 2.0,
           "light": int(das_road["DAS_trafficLightColor"]),
           "vL": int(das_road["DAS_tcVisionLight"]),
           "vLn": int(das_road["DAS_tcVisionLine"]),
@@ -282,10 +304,12 @@ class CarState(CarStateBase, CarStateExt):
           "road_class": road_class,
           "fused_lim_kph": float(ret_sp.speedLimit * CV.MS_TO_KPH),
         }
-        tmp_path = "/dev/shm/tesla_tlssc.json.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-          json.dump(payload, f, separators=(",", ":"))
-        os.replace(tmp_path, "/dev/shm/tesla_tlssc.json")
+        if payload != self.tlssc_last_payload:
+          self.tlssc_last_payload = payload
+          tmp_path = "/dev/shm/tesla_tlssc.json.tmp"
+          with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, separators=(",", ":"))
+          os.replace(tmp_path, "/dev/shm/tesla_tlssc.json")
       except Exception:
         pass
 
@@ -295,6 +319,7 @@ class CarState(CarStateBase, CarStateExt):
   def get_can_parsers(CP, CP_SP):
     return {
       Bus.party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.party),
-      Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], [], CANBUS.autopilot_party),
+      # TLSSC can be absent on this bus. Track its timestamp from the first frame without making it required.
+      Bus.ap_party: CANParser(DBC[CP.carFingerprint][Bus.party], [("DAS_road", float("nan"))], CANBUS.autopilot_party),
       **CarStateExt.get_parser(CP, CP_SP),
     }
