@@ -31,7 +31,6 @@ static bool tesla_stock_aeb = false;
 // OpenDBC revision uses mode-local safety state rather than the newer SafetyState struct.
 // STOCK_OWNED is represented by tesla_op_owned == false.
 static bool tesla_stock_lkas = false;
-static bool tesla_stock_lkas_prev = false;
 static bool tesla_stock_ap_active = false;
 static bool tesla_autopark = false;
 static bool tesla_autopark_prev = false;
@@ -59,7 +58,7 @@ static void tesla_release_to_stock(void) {
   tesla_op_owned = false;
   tesla_op_long_standby = false;
   controls_allowed = false;
-  controls_allowed_lateral = false;
+  steering_disengage = true;
 }
 // Only rising edges while controls are not allowed are considered for these systems:
 
@@ -216,6 +215,9 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
       // Store it 1/10 deg to match steering request
       const int angle_meas_new = (((msg->data[4] & 0x3FU) << 8) | msg->data[5]) - 8192U;
       update_sample(&angle_meas, angle_meas_new);
+      if (!tesla_is_op_owned()) {
+        desired_angle_last = SAFETY_CLAMP(angle_meas_new, -3600, 3600);
+      }
 
       const int hands_on_level = msg->data[4] >> 6;  // EPAS3S_handsOnLevel
       const int torsion_bar_torque = (((msg->data[2] & 0x0FU) << 8) | msg->data[3]) - 2050;  // EPAS3S_torsionBarTorque in 0.01 Nm
@@ -323,7 +325,6 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
       int steering_control_type = msg->data[2] >> 5;
       bool tesla_stock_steering_control_now = steering_control_type != 0;
       tesla_stock_lkas = tesla_stock_steering_control_now;
-      tesla_stock_lkas_prev = tesla_stock_steering_control_now;
       if (tesla_stock_lkas) tesla_release_to_stock();
 
       // Keep the existing LDA/ELDA latch.
@@ -405,13 +406,20 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
     }
 
     if (tesla_stock_steering_control || tesla_stock_in_control()) violation = true;
-    if (!violation && steer_control_enabled) {
-      tesla_op_owned = true;
-      tesla_last_op_tx_ts = microsecond_timer_get();
-      tesla_op_long_standby = false;
-    } else if (!violation && (steer_control_type == 0) && !controls_allowed && !controls_allowed_lateral) {
-      tesla_op_owned = false;
+    if (!violation) {
+      if (steer_control_enabled || (tesla_is_op_owned() && controls_allowed)) {
+        tesla_op_owned = true;
+        tesla_last_op_tx_ts = microsecond_timer_get();
+      } else {
+        // A clean NONE frame while OP is not controlling returns bus to stock.
+        tesla_op_owned = false;
+      }
     }
+  }
+
+  // APS_eacMonitor: transmit only while OP owns the bus, as in 83066.
+  if (msg->addr == 0x27dU && !tesla_is_op_owned()) {
+    violation = true;
   }
 
   // DAS_control: longitudinal control message
@@ -666,7 +674,6 @@ static safety_config tesla_init(uint16_t param) {
   tesla_ambient_session_count = 0U;
   tesla_stock_aeb = false;
   tesla_stock_lkas = false;
-  tesla_stock_lkas_prev = false;
   tesla_stock_ap_active = false;
   tesla_autopark = false;
   tesla_autopark_prev = false;
