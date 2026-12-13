@@ -59,7 +59,11 @@ class CarStateExt:
     messages = {}
 
     if CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS:
-      # COEXIST_STALK: 右拨杆状态（双拉检测）
-      messages[Bus.adas] = CANParser(DBC[CP.carFingerprint][Bus.adas], [("SCCM_rightStalk", 20)], CANBUS.vehicle)
+      # COEXIST_STALK: 右拨杆状态（双拉检测） + 可选 0x238 道路属性帧时间戳追踪
+      messages[Bus.adas] = CANParser(
+        DBC[CP.carFingerprint][Bus.adas],
+        [("SCCM_rightStalk", 20), ("UI_driverAssistMapData", float("nan"))],
+        CANBUS.vehicle,
+      )
 
     return messages
