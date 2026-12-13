@@ -328,7 +328,7 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
       if (tesla_stock_lkas) tesla_release_to_stock();
 
       // Keep the existing LDA/ELDA latch.
-      if (tesla_stock_steering_control_now && !tesla_stock_steering_control_prev && !(controls_allowed || controls_allowed_lateral)) {
+      if (tesla_stock_steering_control_now && !tesla_stock_steering_control_prev && !controls_allowed) {
         tesla_stock_steering_control = true;
       }
       if (!tesla_stock_steering_control_now) tesla_stock_steering_control = false;
@@ -675,7 +675,7 @@ static safety_config tesla_init(uint16_t param) {
   tesla_stock_aeb = false;
   tesla_stock_lkas = false;
   tesla_stock_ap_active = false;
-  tesla_autopark = false;
+  tesla_autopark = true;  // fail-safe until the first DI_state update
   tesla_autopark_prev = false;
   tesla_stock_acc_off = false;
   tesla_op_owned = false;
