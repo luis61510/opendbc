@@ -252,20 +252,21 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
 
     // Cruise and Summon state
     if (msg->addr == 0x286U) {
-      // Summon state
-      int autopark_state = (msg->data[3] >> 1) & 0x0FU;  // DI_autoparkState (used by Summon, not actually used by autopark)
-      bool tesla_summon_now = (autopark_state == 3) ||  // ACTIVE
-                                (autopark_state == 4) ||  // COMPLETE
-                                (autopark_state == 9);    // SELFPARK_STARTED
+      // DI_autoparkState: preserve the legacy Summon latch and add Scheme A
+      // Autopark ownership detection (including STARTED/PAUSED/RESUMED).
+      int autopark_state = (msg->data[3] >> 1) & 0x0FU;
+      bool tesla_summon_now = (autopark_state == 3) || (autopark_state == 4) || (autopark_state == 9);
+      bool tesla_autopark_now = (autopark_state == 2) || (autopark_state == 3) ||
+        (autopark_state == 4) || (autopark_state == 5) || (autopark_state == 7) || (autopark_state == 9);
 
-      // Only consider rising edges while controls are not allowed
-      if (tesla_summon_now && !tesla_summon_prev && !cruise_engaged_prev) {
-        tesla_summon = true;
-      }
-      if (!tesla_summon_now) {
-        tesla_summon = false;
-      }
+      if (tesla_summon_now && !tesla_summon_prev && !cruise_engaged_prev) tesla_summon = true;
+      if (!tesla_summon_now) tesla_summon = false;
       tesla_summon_prev = tesla_summon_now;
+
+      if (tesla_autopark_now && !tesla_autopark_prev && !cruise_engaged_prev) tesla_autopark = true;
+      if (!tesla_autopark_now) tesla_autopark = false;
+      tesla_autopark_prev = tesla_autopark_now;
+      if (tesla_autopark) tesla_release_to_stock();
 
       // Cruise state
       int cruise_state = (msg->data[1] >> 4) & 0x07U;
@@ -341,16 +342,6 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
       if (tesla_stock_ap_active) tesla_release_to_stock();
     }
 
-    // DI_state: latch Autopark/Summon activation and yield to stock.
-    if (msg->addr == 0x286U) {
-      uint8_t ap_state = (msg->data[3] >> 1) & 0x0FU;
-      bool ap_now = (ap_state == 2U) || (ap_state == 3U) || (ap_state == 4U) ||
-        (ap_state == 5U) || (ap_state == 7U) || (ap_state == 9U);
-      if (ap_now && !tesla_autopark_prev && !cruise_engaged_prev) tesla_autopark = true;
-      if (!ap_now) tesla_autopark = false;
-      tesla_autopark_prev = ap_now;
-      if (tesla_autopark) tesla_release_to_stock();
-    }
   }
 }
 
