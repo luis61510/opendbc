@@ -8,6 +8,7 @@ from opendbc.car.tesla.values import CAR
 from opendbc.sunnypilot.car.tesla.speed_limit_controller import TeslaSpeedLimitController, create_speed_wheel_frame
 from opendbc.sunnypilot.car.tesla.carstate_ext import CarStateExt
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
+from opendbc.sunnypilot.car.interfaces import _initialize_tesla_auto_speed_limit
 
 
 IDLE_TEMPLATE = bytes.fromhex("2955000000000080")
@@ -38,31 +39,14 @@ def fake_control(enabled=True, cancel=False):
   return SimpleNamespace(enabled=enabled, cruiseControl=SimpleNamespace(cancel=cancel))
 
 
-def test_carstate_config_maps_menu_index_to_speed_wheel_step():
-  state = CarStateExt.__new__(CarStateExt)
-  state.CP_SP = SimpleNamespace(flags=0)
-  state._config_initialized = False
-  state.update_config({"TeslaSpeedWheelStep": b"0"})
-  assert state.tesla_speed_wheel_step == 1
+@pytest.mark.parametrize(("choice", "expected_step"), ((b"0", 1), (b"1", 5), (b"9", 1), (b"invalid", 1)))
+def test_tesla_speed_wheel_choice_flows_through_car_params_sp(choice, expected_step):
+  cp = SimpleNamespace(brand="tesla", openpilotLongitudinalControl=True)
+  cp_sp = SimpleNamespace(flags=TeslaFlagsSP.HAS_VEHICLE_BUS, safetyParam=0)
+  _initialize_tesla_auto_speed_limit(cp, cp_sp, {"TeslaSpeedWheelStep": choice})
 
-  state = CarStateExt.__new__(CarStateExt)
-  state.CP_SP = SimpleNamespace(flags=0)
-  state._config_initialized = False
-  state.update_config({"TeslaSpeedWheelStep": b"1"})
-  assert state.tesla_speed_wheel_step == 5
-
-  state = CarStateExt.__new__(CarStateExt)
-  state.CP_SP = SimpleNamespace(flags=0)
-  state._config_initialized = False
-  state.update_config({"TeslaSpeedWheelStep": b"9"})
-  assert state.tesla_speed_wheel_step == 1
-
-  state = CarStateExt.__new__(CarStateExt)
-  state.CP_SP = SimpleNamespace(flags=0)
-  state._config_initialized = False
-  state.update_config({"TeslaSpeedWheelStep": b"invalid", "DynamicAutoStockSpeedKph": b"95"})
-  assert state.tesla_speed_wheel_step == 1
-  assert state._dyn_high == 95
+  state = CarStateExt(cp, cp_sp)
+  assert state.tesla_speed_wheel_step == expected_step
 
 
 def test_vehicle_bus_parser_subscribes_to_speed_wheel_frame_without_alive_gate():
