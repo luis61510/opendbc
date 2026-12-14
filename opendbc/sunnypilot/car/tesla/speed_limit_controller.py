@@ -18,8 +18,8 @@ MPH_TO_MS = 0.44704
 def create_speed_wheel_frame(template: bytes, tick: int) -> bytes:
   if len(template) != 8 or (template[0] & 0x03) != 1 or (template[3] & 0x3F) != 0:
     raise ValueError("Tesla speed-wheel template must be an idle 0x3C2 mux-1 frame")
-  if tick not in (-4, -1, 1, 4):
-    raise ValueError("Tesla speed-wheel tick must be -4, -1, +1, or +4")
+  if tick not in (-5, -4, -1, 1, 4, 5):
+    raise ValueError("Tesla speed-wheel tick must be -5, -4, -1, +1, +4, or +5")
 
   data = bytearray(template)
   data[3] = (data[3] & 0xC0) | (tick & 0x3F)
@@ -212,8 +212,13 @@ class TeslaSpeedLimitController:
       return []
 
     direction = 1 if self.remaining_steps > 0 else -1
-    # Use a four-unit wheel tick when the remaining gap is at least 5.
-    step = 4 if abs(self.remaining_steps) >= 5 else 1
+    # The Tesla menu selects a fixed wheel increment. Never use a larger
+    # tick than the remaining gap: in +5 mode a residual gap below five is
+    # left untouched rather than overshooting the resolved target.
+    configured_step = int(getattr(CS, "tesla_speed_wheel_step", 1))
+    step = configured_step if configured_step in (1, 5) else 1
+    if abs(self.remaining_steps) < step:
+      return []
     data = create_speed_wheel_frame(template, direction * step)
     self.last_tx_nanos = now_nanos
     self.pending_since_nanos = now_nanos

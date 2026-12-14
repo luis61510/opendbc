@@ -72,6 +72,7 @@ class CarStateExt:
     self.tesla_speed_button_template = None
     self.tesla_speed_button_template_nanos = 0
     self._tesla_speed_button_last_update_count = 0
+    self.tesla_speed_wheel_step = 1
     self.tesla_speed_limit_target = 0.0
     self.tesla_speed_limit_target_valid = False
     self.tesla_speed_units = "KPH"
@@ -206,11 +207,14 @@ class CarStateExt:
       self._dyn_high = max(0, min(155, int(config.get("DynamicAutoStockSpeedKph", 80) or 80)))
       self._dyn_low = max(0, min(155, int(config.get("DynamicAutoStockSpeedLowKph", 70) or 70)))
       self._touch_longitudinal_switch_enabled = int(config.get("TeslaTouchLongitudinalSwitch", 0) or 0) == 1
+      configured_step = int(config.get("TeslaSpeedWheelStep", 1) or 1)
+      self.tesla_speed_wheel_step = configured_step if configured_step in (1, 5) else 1
     except (TypeError, ValueError):
       self._dyn_enabled = self._ap_hybrid_enabled = self._ap_dynamic_long_enabled = False
       self._dyn_blinker_to_sp_enabled = self._dyn_curve_to_sp_enabled = False
       self._dyn_high, self._dyn_low = 80, 70
       self._touch_longitudinal_switch_enabled = False
+      self.tesla_speed_wheel_step = 1
     self._config_initialized = True
     self._dyn_high = (self._dyn_high // 5) * 5
     self._dyn_low = (self._dyn_low // 5) * 5
