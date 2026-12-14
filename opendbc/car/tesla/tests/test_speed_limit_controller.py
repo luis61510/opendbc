@@ -49,6 +49,21 @@ def test_tesla_speed_wheel_choice_flows_through_car_params_sp(choice, expected_s
   assert state.tesla_speed_wheel_step == expected_step
 
 
+@pytest.mark.parametrize(("brand", "longitudinal", "vehicle_bus"), (
+  ("tesla", False, True),
+  ("tesla", True, False),
+  ("toyota", True, True),
+))
+def test_five_step_choice_is_ignored_outside_tesla_op_longitudinal(brand, longitudinal, vehicle_bus):
+  cp = SimpleNamespace(brand=brand, openpilotLongitudinalControl=longitudinal)
+  flags = TeslaFlagsSP.HAS_VEHICLE_BUS if vehicle_bus else 0
+  cp_sp = SimpleNamespace(flags=flags, safetyParam=0)
+  _initialize_tesla_auto_speed_limit(cp, cp_sp, {"TeslaSpeedWheelStep": b"1"})
+
+  assert not cp_sp.flags & TeslaFlagsSP.SPEED_WHEEL_STEP_5
+  assert not cp_sp.flags & TeslaFlagsSP.AUTO_SPEED_LIMIT
+
+
 def test_vehicle_bus_parser_subscribes_to_speed_wheel_frame_without_alive_gate():
   parsers = CarStateExt.get_parser(
     SimpleNamespace(carFingerprint=CAR.TESLA_MODEL_Y),
