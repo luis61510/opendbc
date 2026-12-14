@@ -72,7 +72,7 @@ class CarStateExt:
     self.tesla_speed_button_template = None
     self.tesla_speed_button_template_nanos = 0
     self._tesla_speed_button_last_update_count = 0
-    self.tesla_speed_wheel_step = 1
+    self.tesla_speed_wheel_step = 5 if CP_SP.flags & TeslaFlagsSP.SPEED_WHEEL_STEP_5 else 1
     self.tesla_speed_limit_target = 0.0
     self.tesla_speed_limit_target_valid = False
     self.tesla_speed_units = "KPH"
@@ -207,13 +207,6 @@ class CarStateExt:
       self._dyn_high = max(0, min(155, int(config.get("DynamicAutoStockSpeedKph", 80) or 80)))
       self._dyn_low = max(0, min(155, int(config.get("DynamicAutoStockSpeedLowKph", 70) or 70)))
       self._touch_longitudinal_switch_enabled = int(config.get("TeslaTouchLongitudinalSwitch", 0) or 0) == 1
-      try:
-        # MultipleButtonActionSP persists the selected button index, not the
-        # display value: 0 = +1 tick, 1 = +5 ticks.
-        configured_choice = int(config.get("TeslaSpeedWheelStep", 0) or 0)
-      except (TypeError, ValueError):
-        configured_choice = 0
-      self.tesla_speed_wheel_step = {0: 1, 1: 5}.get(configured_choice, 1)
     except (TypeError, ValueError):
       self._dyn_enabled = self._ap_hybrid_enabled = self._ap_dynamic_long_enabled = False
       self._dyn_blinker_to_sp_enabled = self._dyn_curve_to_sp_enabled = False
