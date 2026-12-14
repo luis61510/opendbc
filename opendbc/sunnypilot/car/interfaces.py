@@ -151,11 +151,17 @@ def _initialize_tesla_ap_hybrid(CP: structs.CarParams, CP_SP: structs.CarParamsS
 
 
 def _initialize_tesla_auto_speed_limit(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
-                                       _params_dict: dict[str, str]) -> None:
+                                       params_dict: dict[str, str]) -> None:
   if (CP.brand == 'tesla' and CP.openpilotLongitudinalControl and
       CP_SP.flags & TeslaFlagsSP.HAS_VEHICLE_BUS):
     CP_SP.flags |= TeslaFlagsSP.AUTO_SPEED_LIMIT.value
     CP_SP.safetyParam |= TeslaSafetyFlagsSP.AUTO_SPEED_LIMIT
+    try:
+      speed_wheel_choice = int(params_dict.get("TeslaSpeedWheelStep", 0))
+    except (TypeError, ValueError):
+      speed_wheel_choice = 0
+    if speed_wheel_choice == 1:
+      CP_SP.flags |= TeslaFlagsSP.SPEED_WHEEL_STEP_5.value
 
 
 def _initialize_tesla_radar_backend(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
