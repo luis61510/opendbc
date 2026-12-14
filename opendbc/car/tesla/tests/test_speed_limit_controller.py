@@ -8,13 +8,14 @@ from opendbc.car.tesla.values import CAR
 from opendbc.sunnypilot.car.tesla.speed_limit_controller import TeslaSpeedLimitController, create_speed_wheel_frame
 from opendbc.sunnypilot.car.tesla.carstate_ext import CarStateExt
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
+from opendbc.sunnypilot.car.interfaces import _initialize_tesla_auto_speed_limit
 
 
 IDLE_TEMPLATE = bytes.fromhex("2955000000000080")
 
 
 def fake_state(current_speed=20.0, target_speed=25.0, template_time=1_000_000_000,
-               speed_units="KPH", stock_longitudinal=False, autopilot_active=False):
+               speed_units="KPH", stock_longitudinal=False, autopilot_active=False, wheel_step=1):
   return SimpleNamespace(
     out=SimpleNamespace(
       cruiseState=SimpleNamespace(enabled=True, speedCluster=current_speed),
@@ -26,6 +27,7 @@ def fake_state(current_speed=20.0, target_speed=25.0, template_time=1_000_000_00
     tesla_speed_button_template=IDLE_TEMPLATE,
     tesla_speed_button_template_nanos=template_time,
     tesla_speed_units=speed_units,
+    tesla_speed_wheel_step=wheel_step,
     tesla_stock_longitudinal_active=stock_longitudinal,
     tesla_autopilot_active=autopilot_active,
     tesla_manual_speed_adjustment_counter=0,
@@ -35,6 +37,31 @@ def fake_state(current_speed=20.0, target_speed=25.0, template_time=1_000_000_00
 
 def fake_control(enabled=True, cancel=False):
   return SimpleNamespace(enabled=enabled, cruiseControl=SimpleNamespace(cancel=cancel))
+
+
+@pytest.mark.parametrize(("choice", "expected_step"), ((b"0", 1), (b"1", 5), (b"9", 1), (b"invalid", 1)))
+def test_tesla_speed_wheel_choice_flows_through_car_params_sp(choice, expected_step):
+  cp = SimpleNamespace(brand="tesla", openpilotLongitudinalControl=True)
+  cp_sp = SimpleNamespace(flags=TeslaFlagsSP.HAS_VEHICLE_BUS, safetyParam=0)
+  _initialize_tesla_auto_speed_limit(cp, cp_sp, {"TeslaSpeedWheelStep": choice})
+
+  state = CarStateExt(cp, cp_sp)
+  assert state.tesla_speed_wheel_step == expected_step
+
+
+@pytest.mark.parametrize(("brand", "longitudinal", "vehicle_bus"), (
+  ("tesla", False, True),
+  ("tesla", True, False),
+  ("toyota", True, True),
+))
+def test_five_step_choice_is_ignored_outside_tesla_op_longitudinal(brand, longitudinal, vehicle_bus):
+  cp = SimpleNamespace(brand=brand, openpilotLongitudinalControl=longitudinal)
+  flags = TeslaFlagsSP.HAS_VEHICLE_BUS if vehicle_bus else 0
+  cp_sp = SimpleNamespace(flags=flags, safetyParam=0)
+  _initialize_tesla_auto_speed_limit(cp, cp_sp, {"TeslaSpeedWheelStep": b"1"})
+
+  assert not cp_sp.flags & TeslaFlagsSP.SPEED_WHEEL_STEP_5
+  assert not cp_sp.flags & TeslaFlagsSP.AUTO_SPEED_LIMIT
 
 
 def test_vehicle_bus_parser_subscribes_to_speed_wheel_frame_without_alive_gate():
@@ -57,6 +84,8 @@ def test_speed_wheel_frame_changes_only_signed_right_tick():
   assert create_speed_wheel_frame(IDLE_TEMPLATE, -1) == bytes.fromhex("2955003f00000080")
   assert create_speed_wheel_frame(IDLE_TEMPLATE, 4) == bytes.fromhex("2955000400000080")
   assert create_speed_wheel_frame(IDLE_TEMPLATE, -4) == bytes.fromhex("2955003c00000080")
+  assert create_speed_wheel_frame(IDLE_TEMPLATE, 5) == bytes.fromhex("2955000500000080")
+  assert create_speed_wheel_frame(IDLE_TEMPLATE, -5) == bytes.fromhex("2955003b00000080")
 
 
 def test_controller_sends_one_tick_then_waits_for_speed_feedback():
@@ -68,7 +97,7 @@ def test_controller_sends_one_tick_then_waits_for_speed_feedback():
   assert len(sends) == 1
   assert sends[0].address == 0x3C2
   assert sends[0].src == 1
-  assert sends[0].dat == bytes.fromhex("2955000400000080")
+  assert sends[0].dat == bytes.fromhex("2955000100000080")
   assert controller.remaining_steps == 18
   assert controller.update(fake_control(), state, 1_900_000_000) == []
 
@@ -454,41 +483,58 @@ def test_controller_rejects_stale_template_or_invalid_limit():
 
 
 
-def test_controller_uses_four_step_then_single_steps_from_instrument_feedback():
+def test_controller_uses_five_step_then_finishes_residual_with_single_steps():
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
-  state = fake_state(current_speed=82.0 / 3.6, target_speed=90.0 / 3.6, template_time=1_000_000_000)
+  state = fake_state(current_speed=80.0 / 3.6, target_speed=92.0 / 3.6,
+                     template_time=1_000_000_000, wheel_step=5)
   control = fake_control()
 
   assert controller.update(control, state, 1_000_000_000) == []
-  assert len(controller.update(control, state, 1_500_000_000)) == 1
-  assert controller.remaining_steps == 8
+  sends = controller.update(control, state, 1_500_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, 5)
+  assert controller.remaining_steps == 12
   assert controller.update(control, state, 2_000_000_000) == []
 
-  # No next press until the instrument confirms the four-unit step.
-  state.out.cruiseState.speedCluster = 86.0 / 3.6
+  state.out.cruiseState.speedCluster = 85.0 / 3.6
   state.tesla_speed_button_template_nanos = 2_000_000_000
-  assert len(controller.update(control, state, 2_000_000_000)) == 1
-  assert controller.remaining_steps == 4
-  assert controller.update(control, state, 2_500_000_000) == []
-
-  state.out.cruiseState.speedCluster = 87.0 / 3.6
-  state.tesla_speed_button_template_nanos = 2_500_000_000
-  assert len(controller.update(control, state, 2_500_000_000)) == 1
-  assert controller.remaining_steps == 3
-
-  state.out.cruiseState.speedCluster = 88.0 / 3.6
-  state.tesla_speed_button_template_nanos = 3_000_000_000
-  assert len(controller.update(control, state, 3_000_000_000)) == 1
-  assert controller.remaining_steps == 2
-
-  state.out.cruiseState.speedCluster = 89.0 / 3.6
-  state.tesla_speed_button_template_nanos = 3_500_000_000
-  assert len(controller.update(control, state, 3_500_000_000)) == 1
-  assert controller.remaining_steps == 1
+  sends = controller.update(control, state, 2_000_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, 5)
+  assert controller.remaining_steps == 7
 
   state.out.cruiseState.speedCluster = 90.0 / 3.6
+  state.tesla_speed_button_template_nanos = 2_500_000_000
+  sends = controller.update(control, state, 2_500_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, 1)
+  assert controller.remaining_steps == 2
+
+  state.out.cruiseState.speedCluster = 91.0 / 3.6
+  state.tesla_speed_button_template_nanos = 3_000_000_000
+  sends = controller.update(control, state, 3_000_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, 1)
+  assert controller.remaining_steps == 1
+
+  state.out.cruiseState.speedCluster = 92.0 / 3.6
   assert controller.update(control, state, 3_500_000_000) == []
   assert controller.remaining_steps == 0
+
+
+@pytest.mark.parametrize(("delta", "wheel_step", "expected_tick"),
+                         ((6, 1, 1), (5, 5, 5), (4, 5, 1),
+                          (-6, 1, -1), (-5, 5, -5), (-4, 5, -1)))
+def test_controller_respects_selected_wheel_step_without_overshoot(delta, wheel_step, expected_tick):
+  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
+  state = fake_state(current_speed=80.0 / 3.6, target_speed=(80.0 + delta) / 3.6,
+                     template_time=1_500_000_000, wheel_step=wheel_step)
+  control = fake_control()
+
+  assert controller.update(control, state, 1_000_000_000) == []
+  sends = controller.update(control, state, 1_500_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, expected_tick)
 
 
 def test_controller_does_not_accept_opposite_direction_as_step_feedback():
@@ -503,19 +549,3 @@ def test_controller_does_not_accept_opposite_direction_as_step_feedback():
   assert controller.update(control, state, 2_000_000_000) == []
   assert controller.pending_direction == 1
 
-
-
-@pytest.mark.parametrize(("delta", "expected_tick"), ((6, 4), (5, 4), (4, 1), (-4, -1), (-5, -4), (-6, -4)))
-def test_controller_uses_four_tick_when_remaining_gap_is_at_least_five(delta, expected_tick):
-  controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
-  state = fake_state(
-    current_speed=80.0 / 3.6,
-    target_speed=(80.0 + delta) / 3.6,
-    template_time=1_500_000_000,
-  )
-  control = fake_control()
-
-  assert controller.update(control, state, 1_000_000_000) == []
-  sends = controller.update(control, state, 1_500_000_000)
-  assert len(sends) == 1
-  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, expected_tick)

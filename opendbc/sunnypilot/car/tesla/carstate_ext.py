@@ -72,6 +72,7 @@ class CarStateExt:
     self.tesla_speed_button_template = None
     self.tesla_speed_button_template_nanos = 0
     self._tesla_speed_button_last_update_count = 0
+    self.tesla_speed_wheel_step = 5 if CP_SP.flags & TeslaFlagsSP.SPEED_WHEEL_STEP_5 else 1
     self.tesla_speed_limit_target = 0.0
     self.tesla_speed_limit_target_valid = False
     self.tesla_speed_units = "KPH"
