@@ -208,10 +208,12 @@ class CarStateExt:
       self._dyn_low = max(0, min(155, int(config.get("DynamicAutoStockSpeedLowKph", 70) or 70)))
       self._touch_longitudinal_switch_enabled = int(config.get("TeslaTouchLongitudinalSwitch", 0) or 0) == 1
       try:
-        configured_step = int(config.get("TeslaSpeedWheelStep", 1) or 1)
+        # MultipleButtonActionSP persists the selected button index, not the
+        # display value: 0 = +1 tick, 1 = +5 ticks.
+        configured_choice = int(config.get("TeslaSpeedWheelStep", 0) or 0)
       except (TypeError, ValueError):
-        configured_step = 1
-      self.tesla_speed_wheel_step = configured_step if configured_step in (1, 5) else 1
+        configured_choice = 0
+      self.tesla_speed_wheel_step = {0: 1, 1: 5}.get(configured_choice, 1)
     except (TypeError, ValueError):
       self._dyn_enabled = self._ap_hybrid_enabled = self._ap_dynamic_long_enabled = False
       self._dyn_blinker_to_sp_enabled = self._dyn_curve_to_sp_enabled = False
