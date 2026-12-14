@@ -38,11 +38,17 @@ def fake_control(enabled=True, cancel=False):
   return SimpleNamespace(enabled=enabled, cruiseControl=SimpleNamespace(cancel=cancel))
 
 
-def test_carstate_config_latches_supported_speed_wheel_step():
+def test_carstate_config_maps_menu_index_to_speed_wheel_step():
   state = CarStateExt.__new__(CarStateExt)
   state.CP_SP = SimpleNamespace(flags=0)
   state._config_initialized = False
-  state.update_config({"TeslaSpeedWheelStep": b"5"})
+  state.update_config({"TeslaSpeedWheelStep": b"0"})
+  assert state.tesla_speed_wheel_step == 1
+
+  state = CarStateExt.__new__(CarStateExt)
+  state.CP_SP = SimpleNamespace(flags=0)
+  state._config_initialized = False
+  state.update_config({"TeslaSpeedWheelStep": b"1"})
   assert state.tesla_speed_wheel_step == 5
 
   state = CarStateExt.__new__(CarStateExt)
