@@ -212,13 +212,12 @@ class TeslaSpeedLimitController:
       return []
 
     direction = 1 if self.remaining_steps > 0 else -1
-    # The Tesla menu selects a fixed wheel increment. Never use a larger
-    # tick than the remaining gap: in +5 mode a residual gap below five is
-    # left untouched rather than overshooting the resolved target.
+    # Use the selected increment while it fits. In +5 mode, finish a
+    # smaller residual gap with one-unit ticks so the controller converges
+    # exactly without sending a five-unit tick past the resolved target.
     configured_step = int(getattr(CS, "tesla_speed_wheel_step", 1))
-    step = configured_step if configured_step in (1, 5) else 1
-    if abs(self.remaining_steps) < step:
-      return []
+    configured_step = configured_step if configured_step in (1, 5) else 1
+    step = configured_step if abs(self.remaining_steps) >= configured_step else 1
     data = create_speed_wheel_frame(template, direction * step)
     self.last_tx_nanos = now_nanos
     self.pending_since_nanos = now_nanos
