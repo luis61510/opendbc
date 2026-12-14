@@ -212,7 +212,6 @@ class CarStateExt:
       self._dyn_blinker_to_sp_enabled = self._dyn_curve_to_sp_enabled = False
       self._dyn_high, self._dyn_low = 80, 70
       self._touch_longitudinal_switch_enabled = False
-      self.tesla_speed_wheel_step = 1
     self._config_initialized = True
     self._dyn_high = (self._dyn_high // 5) * 5
     self._dyn_low = (self._dyn_low // 5) * 5
