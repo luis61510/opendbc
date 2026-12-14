@@ -26,6 +26,7 @@ class TeslaFlagsSP(IntFlag):
   AUTO_SPEED_LIMIT = 131072  # Config: synchronize Tesla set speed to SP's resolved speed limit
   ARS408_RADAR = 262144  # Config: use isolated external Continental ARS408 backend
   RADAR_DISABLED = 524288  # Config: explicitly disable both Tesla radar backends
+  SPEED_WHEEL_STEP_5 = 1048576  # Config: use five-unit automatic speed-wheel ticks
 
 
 class MadsScreenButtonType:
