@@ -51,6 +51,13 @@ def test_carstate_config_latches_supported_speed_wheel_step():
   state.update_config({"TeslaSpeedWheelStep": b"9"})
   assert state.tesla_speed_wheel_step == 1
 
+  state = CarStateExt.__new__(CarStateExt)
+  state.CP_SP = SimpleNamespace(flags=0)
+  state._config_initialized = False
+  state.update_config({"TeslaSpeedWheelStep": b"invalid", "DynamicAutoStockSpeedKph": b"95"})
+  assert state.tesla_speed_wheel_step == 1
+  assert state._dyn_high == 95
+
 
 def test_vehicle_bus_parser_subscribes_to_speed_wheel_frame_without_alive_gate():
   parsers = CarStateExt.get_parser(
