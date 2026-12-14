@@ -468,7 +468,7 @@ def test_controller_rejects_stale_template_or_invalid_limit():
 
 
 
-def test_controller_uses_selected_five_step_and_waits_for_feedback():
+def test_controller_uses_five_step_then_finishes_residual_with_single_steps():
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
   state = fake_state(current_speed=80.0 / 3.6, target_speed=92.0 / 3.6,
                      template_time=1_000_000_000, wheel_step=5)
@@ -488,16 +488,28 @@ def test_controller_uses_selected_five_step_and_waits_for_feedback():
   assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, 5)
   assert controller.remaining_steps == 7
 
-  # A residual gap smaller than the selected +5 detent is not overshot.
   state.out.cruiseState.speedCluster = 90.0 / 3.6
   state.tesla_speed_button_template_nanos = 2_500_000_000
-  assert controller.update(control, state, 2_500_000_000) == []
+  sends = controller.update(control, state, 2_500_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, 1)
   assert controller.remaining_steps == 2
+
+  state.out.cruiseState.speedCluster = 91.0 / 3.6
+  state.tesla_speed_button_template_nanos = 3_000_000_000
+  sends = controller.update(control, state, 3_000_000_000)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, 1)
+  assert controller.remaining_steps == 1
+
+  state.out.cruiseState.speedCluster = 92.0 / 3.6
+  assert controller.update(control, state, 3_500_000_000) == []
+  assert controller.remaining_steps == 0
 
 
 @pytest.mark.parametrize(("delta", "wheel_step", "expected_tick"),
-                         ((6, 1, 1), (5, 5, 5), (4, 5, None),
-                          (-6, 1, -1), (-5, 5, -5), (-4, 5, None)))
+                         ((6, 1, 1), (5, 5, 5), (4, 5, 1),
+                          (-6, 1, -1), (-5, 5, -5), (-4, 5, -1)))
 def test_controller_respects_selected_wheel_step_without_overshoot(delta, wheel_step, expected_tick):
   controller = TeslaSpeedLimitController(SimpleNamespace(flags=TeslaFlagsSP.AUTO_SPEED_LIMIT))
   state = fake_state(current_speed=80.0 / 3.6, target_speed=(80.0 + delta) / 3.6,
@@ -506,11 +518,8 @@ def test_controller_respects_selected_wheel_step_without_overshoot(delta, wheel_
 
   assert controller.update(control, state, 1_000_000_000) == []
   sends = controller.update(control, state, 1_500_000_000)
-  if expected_tick is None:
-    assert sends == []
-  else:
-    assert len(sends) == 1
-    assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, expected_tick)
+  assert len(sends) == 1
+  assert sends[0].dat == create_speed_wheel_frame(IDLE_TEMPLATE, expected_tick)
 
 
 def test_controller_does_not_accept_opposite_direction_as_step_feedback():
