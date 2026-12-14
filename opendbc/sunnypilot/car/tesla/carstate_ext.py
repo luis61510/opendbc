@@ -207,7 +207,10 @@ class CarStateExt:
       self._dyn_high = max(0, min(155, int(config.get("DynamicAutoStockSpeedKph", 80) or 80)))
       self._dyn_low = max(0, min(155, int(config.get("DynamicAutoStockSpeedLowKph", 70) or 70)))
       self._touch_longitudinal_switch_enabled = int(config.get("TeslaTouchLongitudinalSwitch", 0) or 0) == 1
-      configured_step = int(config.get("TeslaSpeedWheelStep", 1) or 1)
+      try:
+        configured_step = int(config.get("TeslaSpeedWheelStep", 1) or 1)
+      except (TypeError, ValueError):
+        configured_step = 1
       self.tesla_speed_wheel_step = configured_step if configured_step in (1, 5) else 1
     except (TypeError, ValueError):
       self._dyn_enabled = self._ap_hybrid_enabled = self._ap_dynamic_long_enabled = False
