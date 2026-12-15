@@ -24,6 +24,11 @@ def blindspot_warning_level(value: int) -> int:
   return value if value in (1, 2) else 0
 
 
+def forward_collision_warning_active(value: int) -> bool:
+  """Return true only for Tesla's explicit forward-collision-warning state."""
+  return int(value) == 1
+
+
 class CarState(CarStateBase, CarStateExt):
   def __init__(self, CP, CP_SP):
     CarStateBase.__init__(self, CP, CP_SP)
@@ -180,6 +185,8 @@ class CarState(CarStateBase, CarStateExt):
 
     # AEB
     ret.stockAeb = cp_ap_party.vl["DAS_control"]["DAS_aebEvent"] == 1
+    # Tesla DAS_status: 1 is an active forward collision warning; 0 is NONE.
+    ret.stockFcw = forward_collision_warning_active(cp_ap_party.vl["DAS_status"]["DAS_forwardCollisionWarning"])
 
     # LKAS
     # On FSD 14+, ANGLE_CONTROL behavior changed to allow user winddown while actuating.
